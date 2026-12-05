@@ -43,3 +43,6 @@ logs/
 # Backup payments state
 payments_backup/tabs.json
 payments_backup/tabs.tmp
+
+# Vercel
+.vercel
