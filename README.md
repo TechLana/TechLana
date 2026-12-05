@@ -30,15 +30,20 @@ Agents that read web pages can be hijacked by instructions a human never sees: H
 
 ## API contracts
 
-Agree on these before building so everyone can work in parallel against mocks.
+Agreed by the team. Details and event formats are in [agent/README.md](agent/README.md).
 
-| Endpoint | Request | Response |
-|---|---|---|
-| `POST /verify` | `{ url }` or `{ html }` | `{ allowed, reason, hidden_snippets }` |
-| `POST /tab/open` | `{ ceiling, purpose }` | `{ tab_id, lock_tx }` |
-| `POST /tab/settle` | `{ tab_id, actual_amount }` | `{ settle_tx, refund_tx }` |
+| Service | Port | Endpoint | Request | Response |
+|---|---|---|---|---|
+| Orchestrator | 8000 | `POST /run` | `{ url }` | `{ run_id }`, then events on `GET /runs/{id}/events` |
+| Verification | 8001 | `POST /verify` | 1st call `{ url, html }`; 2nd call adds `proposal`, `mandate` | `{ allowed, reason, hidden_snippets: [{ where, text }] }` |
+| Payments | 8002 | `POST /tab/open` | `{ ceiling, purpose }` | `{ tab_id, lock_tx }` |
+| Payments | 8002 | `POST /tab/settle` | `{ tab_id, actual_amount }` | `{ settle_tx, refund_tx }` |
+| Dashboard | 3000 | | | |
 
-Transaction fields are Solana signatures, which the dashboard turns into explorer links.
+- **Amounts are decimal USDC** (`1.5` means one and a half USDC). The payments service converts to base units (× 1,000,000) internally, exactly once.
+- **Transaction fields** are Solana devnet signatures, which the dashboard turns into explorer links.
+- **Metering** is simulated by the orchestrator, which sends the final total to `/tab/settle`. If payments finishes early, we switch to `POST /tab/charge { tab_id, amount }` per tick, with payments tracking the running total and enforcing the ceiling.
+- **For the demo**, all services run on one machine at `localhost` on the ports above.
 
 ## Demo script
 
