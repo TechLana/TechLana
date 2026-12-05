@@ -2,25 +2,47 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class PaymentProposal(BaseModel):
-    """What the agent wants to pay for, extracted from the page."""
+    """What the agent wants to buy, extracted from the listing page.
 
-    provider: str = Field(description="Service provider domain or name, e.g. transcribe.demo")
-    purpose: str = Field(description="One short sentence: what is being bought")
-    unit_price_usdc: float = Field(description="Price per unit in USDC")
-    estimated_units: float = Field(description="Expected number of units for this job")
-    ceiling_usdc: float = Field(description="Maximum to lock in the tab: unit price x estimated units")
+    provider / purpose / unit_price_usdc / estimated_units / ceiling_usdc are the
+    original contract fields and keep their names so verification and payments
+    need no changes. The rest describe the vintage listing.
+    """
+
+    provider: str           # marketplace domain, e.g. retrorack.demo
+    purpose: str            # one line: what is being bought
+    unit_price_usdc: float  # item price
+    estimated_units: float  # always 1 for a single item
+    ceiling_usdc: float     # item price + shipping: the amount locked in escrow
+    item: str
+    brand: str
+    size: str
+    seller: str
+    shipping_usdc: float
 
 
 class RunRequest(BaseModel):
     url: str
 
 
+class WatchRequest(BaseModel):
+    feed_url: str
+    max_purchases: int = 1
+    timeout_seconds: float = 600
+
+
 # Step names the dashboard can switch on. Keep in sync with the frontend.
 Step = Literal[
+    # watcher stream
+    "watching",
+    "listing_seen",
+    "listing_matched",
+    "watch_stopped",
+    # purchase run stream
     "started",
     "fetching",
     "fetched",
@@ -29,11 +51,13 @@ Step = Literal[
     "verified",
     "proposing",
     "proposed",
-    "tab_opening",
-    "tab_open",
-    "metering",
-    "settling",
-    "settled",
+    "escrow_locking",
+    "escrow_locked",
+    "tracking",
+    "releasing",
+    "released",
+    "refunding",
+    "refunded",
     "error",
 ]
 

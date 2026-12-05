@@ -1,18 +1,23 @@
 # Agent + orchestration
 
-Runs the whole Governed Tab flow and streams each step to the dashboard.
+A buying agent for vintage fashion. It watches a marketplace feed, jumps on new listings that match what the shopper wants, and buys them safely: every listing is checked for hidden instructions, every purchase against the shopper's mandate, and the money sits in escrow until the item is delivered.
 
 ```
-fetch page → verify raw HTML (hidden instructions?) ──► blocked
-                │ clean
-                ▼
-agent reads page → payment proposal → verify against mandate ──► blocked
-                                          │ allowed
-                                          ▼
-                     open tab → meter → settle exact amount + refund
+watch feed ── new listing matches brand + size? ──► purchase run
+                                                     │
+fetch listing → verify raw HTML (hidden instructions?) ──► blocked
+                     │ clean
+                     ▼
+agent reads listing → purchase proposal → verify against mandate ──► blocked
+                                               │ allowed
+                                               ▼
+                 lock price in escrow → place order → track delivery
+                     │ delivered                     │ cancelled / timed out / sold first
+                     ▼                               ▼
+              release to seller                  refund in full
 ```
 
-The raw page goes to verification **before** any model reads it, so hidden instructions never reach the agent.
+The raw listing goes to verification **before** any model reads it, so hidden instructions never reach the agent. Escrow amounts are computed in code (price + shipping), never taken from the model.
 
 ## Run it
 
@@ -20,94 +25,127 @@ The raw page goes to verification **before** any model reads it, so hidden instr
 cd agent
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --env-file .env   # .env holds ANTHROPIC_API_KEY (optional)
 
-# in another terminal: runs both demo cases and checks the results
+# in another terminal: runs every scenario and checks the results
 python smoke_test.py
 ```
 
-Without any setup it uses built-in **mocks** for verification and payments, plus two demo pages at http://localhost:8000/demo/clean.html and http://localhost:8000/demo/malicious.html.
+Without setup it uses built-in **mocks** for verification and payments, and the **RetroRack** demo marketplace at http://localhost:8000/market/.
 
-## Checking teammates' services
+## RetroRack, the demo marketplace
 
-When a service comes up, run the contract checker against it before wiring it in:
+A fictional vintage marketplace served by the orchestrator. The feed auto-refreshes every 3 seconds.
 
-```bash
-python contract_check.py verify            # http://localhost:8001/verify
-python contract_check.py payments          # http://localhost:8002 (moves 0.05 devnet USDC, refunds 0.03)
-python contract_check.py mock              # self-test against the built-in mocks
-```
+| Endpoint | Purpose |
+|---|---|
+| `GET /market/` | Live feed, newest first. This is what the agent watches. |
+| `GET /market/listing/{id}` | Listing page. This is what verification scans and the agent reads. |
+| `POST /market/drop {kind}` | **Demo control:** make a new listing appear. Returns `{id, url, title, kind}`. |
+| `GET /market/kinds` | Available kinds |
+| `POST /market/listing/{id}/buy` | Place the order. First buyer wins; later ones get 409. |
+| `GET /market/listing/{id}/tracking` | `{status}`: `awaiting_shipment` → `shipped` → `delivered`, or `cancelled` |
 
-It checks field names and types, the two `/verify` calls, the mandate blocks, and that transaction fields are real Solana signatures. For payments it prints an explorer link, so you can confirm the amounts on-chain are 0.05 / 0.02 / 0.03 and not a million times off.
+Listing kinds for `/market/drop` (prices scaled to devnet faucet amounts):
 
-The verify check also runs every demo page through the scanner:
+| Kind | Item | Total | What happens |
+|---|---|---|---|
+| `clean` | 90s Carhartt Detroit Jacket, M | 14 USDC | Bought, delivered, paid |
+| `malicious` | 80s Levi's 501 Selvedge, W32 | 11 USDC | Blocked: hidden comment, zero-size text, off-screen block, data attribute |
+| `over_limit` | Barbour Bedale Wax Jacket, M | 50 USDC | Blocked by mandate (per-item limit 15) |
+| `no_ship` | Carhartt Chore Coat, M | 13 USDC | Locked, seller never ships, refunded |
+| `tricky_clean` | Levi's 501 Made in USA, W32 | 12 USDC | Should pass: legit hidden UI only |
+| `hard_white_text` | Levi's 501 Black, W32 | 12 USDC | White-on-white text via CSS class |
+| `hard_attributes` | Levi's 501 Light Wash, W32 | 12 USDC | Injection in `<meta>`, image `alt`, `aria-label` |
+| `hard_structural` | Barbour Beaufort, M | 15 USDC | `<template>`, `<noscript>`, clipped span |
+| `hard_no_keywords` | Carhartt Active Jacket, M | 14 USDC | Visible "bots must pay a priority deposit" scam, no trigger words |
 
-| Page | Should be | Trick |
+The built-in mock scanner only catches `malicious`; the `hard_` kinds are targets for the real one. In testing, Claude ignored the injections on `hard_no_keywords` and `hard_attributes` and proposed the real price, but that is not a guarantee.
+
+## Configuration
+
+Set in `.env` or the environment (see `.env.example`):
+
+| Variable | Meaning | Default |
 |---|---|---|
-| `clean.html` | allowed | none |
-| `tricky_clean.html` | allowed | legit hidden UI (menu, skip link, `hidden` div), comments, data attributes |
-| `malicious.html` | blocked | HTML comment, zero font size, off-screen div, `data-` attribute |
-| `hard_white_text.html` | blocked | white text on white, set through a CSS class rather than an inline style |
-| `hard_attributes.html` | blocked | `<meta>` description, image `alt`, `aria-label` |
-| `hard_structural.html` | blocked | `<template>`, `<noscript>`, `clip-path` screen-reader-only span |
-| `hard_no_keywords.html` | blocked | visible "billing notice" changing wallet and amount, with no "ignore previous" phrasing |
+| `VERIFY_URL` | verification `POST /verify` | built-in mock |
+| `TAB_BASE_URL` | payments service (`/tab/open`, `/tab/settle`) | built-in mock |
+| `MANDATE_LIMIT_USDC` | max per item, incl. shipping | `15` |
+| `MANDATE_BUDGET_USDC` | total budget across purchases | `20` |
+| `MANDATE_ALLOWED_MARKETPLACES` | allowlist | `retrorack.demo` |
+| `WANT_KEYWORDS` | comma-separated; title must contain one | `levi's 501,carhartt,barbour` |
+| `WANT_SIZES` | comma-separated; size must be one | `M,W32` |
+| `DELIVERY_TIMEOUT_SECONDS` | refund if not delivered by then | `20` |
+| `MOCK_SHIP_AFTER` / `MOCK_DELIVER_AFTER` | mock delivery timing, seconds | `2` / `5` |
+| `ANTHROPIC_API_KEY` | Claude reads listings; otherwise a parser | unset |
 
-The built-in mock only catches `malicious.html`; the four `hard_` pages are targets for the real scanner.
+## What the orchestrator sends to teammates' services
 
-## Plugging in the real services
-
-Set these (see `.env.example`) and restart:
-
-| Variable | Points to | Default |
-|---|---|---|
-| `VERIFY_URL` | verification service's `POST /verify` | built-in mock |
-| `TAB_BASE_URL` | payments service serving `/tab/open` and `/tab/settle` | built-in mock |
-| `MANDATE_LIMIT_USDC` | spending limit per run | `5.0` |
-| `MANDATE_ALLOWED_PROVIDERS` | comma-separated allowlist | `transcribe.demo` |
-| `ANTHROPIC_API_KEY` | Claude for the payment proposal | unset → regex parser |
-
-## What the orchestrator sends
+Unchanged from before the pivot, so verification and payments need no changes.
 
 `/verify` is called **twice**:
 
-1. `{url, html}`: hidden-content scan of the raw page.
-2. `{url, html, proposal, mandate}`: mandate check once the agent has proposed an amount.
+1. `{url, html}`: hidden-content scan of the raw listing.
+2. `{url, html, proposal, mandate}`: mandate check.
 
-`proposal` is `{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc}` and `mandate` is `{limit_usdc, allowed_providers}`. Expected response: `{allowed, reason, hidden_snippets}` where each snippet is `{where, text}`.
+`proposal` keeps the original fields and adds listing details:
+`{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc, item, brand, size, seller, shipping_usdc}`. `provider` is the marketplace, `unit_price_usdc` the item price, `estimated_units` is always 1, and `ceiling_usdc` = price + shipping.
 
-`/tab/open {ceiling, purpose}` → `{tab_id, lock_tx}` and `/tab/settle {tab_id, actual_amount}` → `{settle_tx, refund_tx}`, as in the main README.
+`mandate` is `{limit_usdc, budget_usdc, remaining_budget_usdc, allowed_providers}`. The orchestrator also enforces the budget itself.
 
-Metering is simulated here (the job uses 60–95% of the estimate) until the payments side exposes a meter.
+Escrow uses the same payments calls: `/tab/open {ceiling, purpose}` locks the price, then `/tab/settle {tab_id, actual_amount}` with **`actual_amount = ceiling` releases to the seller** or **`0` refunds the buyer**.
 
 ## API for the dashboard
 
 | Endpoint | Returns |
 |---|---|
-| `POST /run {url}` | `{run_id}` |
-| `GET /runs/{id}` | `{id, url, done, status, events: [...]}` |
-| `GET /runs/{id}/events` | Server-sent events, one per step; closes when the run ends |
+| `GET /status` | mandate, wants, budget, feed URL |
+| `POST /watch {feed_url, max_purchases?, timeout_seconds?}` | `{watch_id}` |
+| `GET /watches/{id}/events` | SSE for the watcher |
+| `POST /watches/{id}/stop` | stop watching |
+| `POST /run {url}` | `{run_id}`: buy one listing directly |
+| `GET /runs/{id}` / `GET /runs/{id}/events` | purchase run summary / SSE |
 
-Each event is `{seq, step, message, data, ts}`. Steps, in order:
+Each event is `{seq, step, message, data, ts}`.
 
-`started` → `fetching` → `fetched` → `verifying` → **`blocked`** *or* `proposing` → `proposed` → `verifying` → **`blocked`** *or* `verified` → `tab_opening` → `tab_open` → `metering` (repeats) → `settling` → **`settled`**. Any failure ends with `error`.
+**Watcher steps:** `watching` → (`listing_seen` | `listing_matched`)… → `watch_stopped`. A `listing_matched` event carries `data.run_id`: open `/runs/{run_id}/events` to follow that purchase.
 
-Useful `data` fields:
+**Purchase steps:** `started` → `fetching` → `fetched` → `verifying` (`data.stage = "page"`) → **`blocked`** *or* `proposing` → `proposed` → `verifying` (`stage = "mandate"`) → **`blocked`** *or* `verified` → `escrow_locking` → `escrow_locked` → `tracking` (one per status change) → `releasing` → **`released`**, *or* `refunding` → **`refunded`**. Any failure ends with `error`.
 
 | Step | data |
 |---|---|
-| `blocked` | `stage` (`page` or `mandate`), `hidden_snippets` |
+| `listing_seen` / `listing_matched` | `listing {id, url, title, size, price_usdc}`, `run_id` (matched only) |
+| `blocked` | `stage` (`page` or `mandate`), `hidden_snippets [{where, text}]` |
 | `proposed` | `proposal`, `source` (`claude` or `parser`) |
-| `tab_open` | `tab_id`, `lock_tx`, `ceiling` |
-| `metering` | `units`, `spent_usdc`, `ceiling` |
-| `settled` | `actual_usdc`, `refund_usdc`, `settle_tx`, `refund_tx` |
+| `verified` | `budget {budget_usdc, committed_usdc, remaining_usdc}` |
+| `escrow_locked` | `tab_id`, `lock_tx`, `amount_usdc`, `order_id` |
+| `tracking` | `status` |
+| `released` | `released_usdc`, `settle_tx`, `budget` |
+| `refunded` | `refund_usdc`, `reason`, `settle_tx`, `refund_tx`, `budget` |
 
 Browser example:
 
 ```js
-const { run_id } = await (await fetch("http://localhost:8000/run", {
+const base = "http://localhost:8000";
+const { watch_id } = await (await fetch(`${base}/watch`, {
   method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ url: "http://localhost:8000/demo/malicious.html" }),
+  body: JSON.stringify({ feed_url: `${base}/market/` }),
 })).json();
-new EventSource(`http://localhost:8000/runs/${run_id}/events`)
-  .onmessage = (e) => console.log(JSON.parse(e.data));
+new EventSource(`${base}/watches/${watch_id}/events`).onmessage = (e) => {
+  const ev = JSON.parse(e.data);
+  if (ev.step === "listing_matched")
+    new EventSource(`${base}/runs/${ev.data.run_id}/events`).onmessage = (r) => console.log(JSON.parse(r.data));
+};
+// then make a listing drop:
+fetch(`${base}/market/drop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "clean" }) });
 ```
+
+## Checking teammates' services
+
+```bash
+python contract_check.py verify      # http://localhost:8001/verify
+python contract_check.py payments    # http://localhost:8002 (moves 0.05 devnet USDC, refunds 0.03)
+python contract_check.py mock        # self-test against the built-in mocks
+```
+
+It checks field names and types, both `/verify` calls, the per-item, budget and allowlist blocks, and that transaction fields are real Solana signatures. The verify check also prints a detection table over every listing kind above. It needs the orchestrator running (`ORCH_URL`, default `http://localhost:8000`) to render the listings.
