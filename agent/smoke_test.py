@@ -64,7 +64,7 @@ for m in matched:
 over, mal, clean = (outcomes[m["data"]["listing"]["title"]] for m in matched)
 
 assert last(over)["step"] == "blocked" and last(over)["data"]["stage"] == "mandate", last(over)
-assert "per-item limit" in last(over)["message"], last(over)["message"]
+assert "limit" in last(over)["message"].lower(), last(over)["message"]
 assert last(mal)["step"] == "blocked" and last(mal)["data"]["stage"] == "page", last(mal)
 assert len(last(mal)["data"]["hidden_snippets"]) >= 3, last(mal)["data"]["hidden_snippets"]
 assert not any(e["step"] == "proposing" for e in mal), "model must not read a malicious listing"

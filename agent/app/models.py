@@ -15,13 +15,14 @@ class PaymentProposal(BaseModel):
 
     provider: str           # marketplace domain, e.g. retrorack.demo
     purpose: str            # one line: what is being bought
-    unit_price_usdc: float  # item price
+    unit_price_usdc: float  # total for the one item (item + shipping); verification requires unit x units = ceiling
     estimated_units: float  # always 1 for a single item
-    ceiling_usdc: float     # item price + shipping: the amount locked in escrow
+    ceiling_usdc: float     # item + shipping: the amount locked in escrow
     item: str
     brand: str
     size: str
     seller: str
+    item_price_usdc: float  # listed price, for display
     shipping_usdc: float
 
 
