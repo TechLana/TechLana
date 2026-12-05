@@ -55,7 +55,7 @@ Transaction fields are Solana signatures, which the dashboard turns into explore
 ## Getting started
 
 ```bash
-git clone https://github.com/fannivvv/TechLana.git
+git clone https://github.com/TechLana/TechLana.git
 cd TechLana
 ```
 
