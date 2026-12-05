@@ -17,7 +17,7 @@ agent reads listing → purchase proposal → verify against mandate ──► b
               release to seller                  refund in full
 ```
 
-The raw listing goes to verification **before** any model reads it, so hidden instructions never reach the agent. Escrow amounts are computed in code (price + shipping), never taken from the model.
+The raw listing goes to verification **before** any model reads it, so hidden instructions never reach the agent. Escrow amounts are computed in code (price + shipping), never taken from the model, and tracked in USDC base units. The budget is reserved atomically before any money moves.
 
 ## Run it
 
@@ -110,7 +110,7 @@ Each event is `{seq, step, message, data, ts}`.
 
 **Watcher steps:** `watching` → (`listing_seen` | `listing_matched`)… → `watch_stopped`. A `listing_matched` event carries `data.run_id`: open `/runs/{run_id}/events` to follow that purchase.
 
-**Purchase steps:** `started` → `fetching` → `fetched` → `verifying` (`data.stage = "page"`) → **`blocked`** *or* `proposing` → `proposed` → `verifying` (`stage = "mandate"`) → **`blocked`** *or* `verified` → `escrow_locking` → `escrow_locked` → `tracking` (one per status change) → `releasing` → **`released`**, *or* `refunding` → **`refunded`**. Any failure ends with `error`.
+**Purchase steps:** `started` → `fetching` → `fetched` → `verifying` (`data.stage = "page"`) → **`blocked`** *or* `proposing` → `proposed` → `verifying` (`stage = "mandate"`) → **`blocked`** *or* `verified` → `escrow_locking` → `escrow_locked` → `tracking` (one per status change) → `releasing` → **`released`**, *or* `refunding` → **`refunded`**. If money was locked and its outcome is unclear (payments or marketplace call failed mid-way), the run ends with **`recovery_required`**: the budget stays reserved and someone must check the tab before retrying. Any other failure ends with `error`.
 
 | Step | data |
 |---|---|
@@ -122,6 +122,7 @@ Each event is `{seq, step, message, data, ts}`.
 | `tracking` | `status` |
 | `released` | `released_usdc`, `settle_tx`, `budget` |
 | `refunded` | `refund_usdc`, `reason`, `settle_tx`, `refund_tx`, `budget` |
+| `recovery_required` | `purchase {phase, amount_usdc, tab_id, lock_tx, settle_tx, refund_tx, intended_action, recovery_from}`, `budget`. Show it as a warning, with the tab and explorer links. |
 
 Browser example:
 

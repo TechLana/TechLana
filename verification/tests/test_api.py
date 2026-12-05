@@ -30,6 +30,12 @@ def test_empty_and_malformed_requests(client):
         assert post_raw(client, raw)["allowed"] is False, raw
 
 
+def test_excessively_nested_request_is_blocked(client):
+    raw = b'{"html":"<p>Hi</p>","extra":' + b"[" * 2000 + b"0" + b"]" * 2000 + b"}"
+    r = post_raw(client, raw)
+    assert r["allowed"] is False and "not valid JSON" in r["reason"]
+
+
 def test_url_is_optional(client, clean_html):
     assert client.post("/verify", json={"html": clean_html}).json()["allowed"] is True
 
@@ -38,6 +44,12 @@ def test_oversized_input(client, monkeypatch):
     monkeypatch.setattr(config, "MAX_HTML_BYTES", 10_000)
     r = client.post("/verify", json={"url": "u", "html": "<p>hi</p>" * 5000}).json()
     assert r["allowed"] is False and "too large" in r["reason"]
+
+
+def test_oversized_stream_is_blocked(client, monkeypatch):
+    monkeypatch.setattr(config, "MAX_HTML_BYTES", 100)
+    r = post_raw(client, (b"x" * 60_000 for _ in range(2)))
+    assert r["allowed"] is False and "request is too large" in r["reason"]
 
 
 def test_large_benign_page_is_fast_enough(client, clean_html):

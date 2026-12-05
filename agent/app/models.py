@@ -59,6 +59,7 @@ Step = Literal[
     "released",
     "refunding",
     "refunded",
+    "recovery_required",
     "error",
 ]
 
