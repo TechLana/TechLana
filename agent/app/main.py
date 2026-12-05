@@ -52,9 +52,9 @@ async def watch(req: WatchRequest):
 
 
 @app.post("/watches/{watch_id}/stop")
-def watch_stop(watch_id: str):
+async def watch_stop(watch_id: str):
     _get(WATCHES, watch_id)
-    stop_watch(watch_id)
+    await stop_watch(watch_id)
     return {"ok": True}
 
 
