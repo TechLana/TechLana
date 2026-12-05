@@ -9,13 +9,15 @@ GET  /market/listing/{id}/tracking   {status}: awaiting_shipment -> shipped -> d
 
 import html
 import itertools
+import json
 import time
+from hashlib import sha256
 from pathlib import Path
 from string import Template
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import config
 
@@ -75,11 +77,11 @@ for _d in SEED:
 
 
 def listing_url(lid: int) -> str:
-    return f"{config.SELF_URL}/market/listing/{lid}"
+    return f"{config.SELF_URL.rstrip('/')}/market/listing/{lid}"
 
 
 @router.get("/", response_class=HTMLResponse)
-def feed():
+async def feed():
     items = []
     for l in sorted(LISTINGS.values(), key=lambda x: -x["id"]):
         sold = ' <span class="sold">SOLD</span>' if l["sold"] else ""
@@ -102,14 +104,27 @@ def listing(lid: int):
     return Template(page).safe_substitute(fields, attacker=ATTACKER, total=l["price"] + l["shipping"])
 
 
+def _details(l: dict) -> dict:
+    result = {"listing_id": l["id"], "item": l["title"], "brand": l["brand"], "size": l["size"],
+              "seller": l["seller"], "item_price_usdc": l["price"], "shipping_usdc": l["shipping"]}
+    return {**result, "quote": sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()}
+
+
+@router.get("/listing/{lid}/details")
+async def details(lid: int):
+    return _details(LISTINGS.get(lid) or _404())
+
+
 class DropRequest(BaseModel):
-    kind: str = "clean"
+    kind: str = Field(default="clean", max_length=64)
 
 
 @router.post("/drop")
-def drop(req: DropRequest):
+async def drop(req: DropRequest):
     if req.kind not in KINDS:
         raise HTTPException(400, f"unknown kind {req.kind!r}; choose from {sorted(KINDS)}")
+    if len(LISTINGS) >= config.MAX_RUN_HISTORY:
+        raise HTTPException(429, "Demo listing capacity reached")
     l = _add(KINDS[req.kind], req.kind)
     return {"id": l["id"], "url": listing_url(l["id"]), "title": l["title"], "kind": req.kind}
 
@@ -120,17 +135,21 @@ def kinds():
 
 
 class BuyRequest(BaseModel):
-    buyer: str
-    escrow_tx: str
+    buyer: str = Field(min_length=1, max_length=128)
+    escrow_tx: str = Field(min_length=1, max_length=256)
+    quote: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 @router.post("/listing/{lid}/buy")
-def buy(lid: int, req: BuyRequest):
+async def buy(lid: int, req: BuyRequest):
     l = LISTINGS.get(lid) or _404()
+    quote = _details(l)["quote"]
+    if req.quote is not None and req.quote != quote:
+        raise HTTPException(412, "Listing quote changed")
     if l["sold"]:
         raise HTTPException(409, "Already sold")
     l.update(sold=True, bought_at=time.time(), buyer=req.buyer, escrow_tx=req.escrow_tx)
-    return {"order_id": f"order_{lid}", "seller": l["seller"]}
+    return {"order_id": f"order_{lid}", "seller": l["seller"], "listing_id": lid, "quote": quote}
 
 
 @router.get("/listing/{lid}/tracking")
@@ -138,15 +157,16 @@ def tracking(lid: int):
     l = LISTINGS.get(lid) or _404()
     if not l["bought_at"]:
         return {"status": "not_ordered"}
+    order = {"order_id": f"order_{lid}", "listing_id": lid}
     elapsed = time.time() - l["bought_at"]
     if l.get("never_ships"):
         return {"status": "awaiting_shipment" if elapsed < config.MOCK_DELIVER_AFTER else "cancelled",
-                "note": "Seller did not ship"}
+                "note": "Seller did not ship", **order}
     if elapsed < config.MOCK_SHIP_AFTER:
-        return {"status": "awaiting_shipment"}
+        return {"status": "awaiting_shipment", **order}
     if elapsed < config.MOCK_DELIVER_AFTER:
-        return {"status": "shipped", "carrier": "DemoPost"}
-    return {"status": "delivered", "carrier": "DemoPost"}
+        return {"status": "shipped", "carrier": "DemoPost", **order}
+    return {"status": "delivered", "carrier": "DemoPost", **order}
 
 
 def _404():

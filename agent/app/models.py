@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PaymentProposal(BaseModel):
@@ -27,13 +27,35 @@ class PaymentProposal(BaseModel):
 
 
 class RunRequest(BaseModel):
-    url: str
+    url: str = Field(min_length=1, max_length=2048, strict=True)
 
 
 class WatchRequest(BaseModel):
-    feed_url: str
-    max_purchases: int = 1
-    timeout_seconds: float = 600
+    feed_url: str = Field(min_length=1, max_length=2048, strict=True)
+    max_purchases: int = Field(default=1, ge=1, le=10, strict=True)
+    timeout_seconds: float = Field(default=600, gt=0, le=600, allow_inf_nan=False, strict=True)
+
+
+class VerificationSnippet(BaseModel):
+    where: str = Field(strict=True, min_length=1, max_length=200)
+    text: str = Field(strict=True, max_length=300)
+
+
+class VerificationVerdict(BaseModel):
+    allowed: bool = Field(strict=True)
+    reason: str = Field(strict=True, min_length=1, max_length=4096)
+    hidden_snippets: list[VerificationSnippet] = Field(max_length=20)
+
+
+class ListingDetails(BaseModel):
+    listing_id: int = Field(strict=True, gt=0)
+    quote: str = Field(strict=True, pattern=r"^[a-f0-9]{64}$")
+    item: str = Field(strict=True, min_length=1, max_length=200)
+    brand: str = Field(strict=True, min_length=1, max_length=100)
+    size: str = Field(strict=True, min_length=1, max_length=32)
+    seller: str = Field(strict=True, min_length=1, max_length=100)
+    item_price_usdc: float = Field(strict=True, gt=0, allow_inf_nan=False)
+    shipping_usdc: float = Field(strict=True, ge=0, allow_inf_nan=False)
 
 
 # Step names the dashboard can switch on. Keep in sync with the frontend.

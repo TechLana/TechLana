@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from app import config, orchestrator as orch
+from app import config, main, orchestrator as orch, proposal
 from app.models import PaymentProposal
 
 BASE = "http://localhost:8000"
@@ -16,6 +16,9 @@ PROPOSAL = PaymentProposal(
     item_price_usdc=12, shipping_usdc=2,
 )
 ALLOW = {"allowed": True, "reason": "Allowed", "hidden_snippets": []}
+QUOTE = "a" * 64
+PAGE = """<h1>Jacket</h1><main>Marketplace: retrorack.demo Brand: Carhartt Size: M
+Price: 12 USDC Shipping: 2 USDC Seller: @shop Payment: Escrow</main>"""
 
 
 class PurchaseTests(unittest.IsolatedAsyncioTestCase):
@@ -26,19 +29,22 @@ class PurchaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.calls = []
         self.open_outcome = self.order_outcome = self.tracking_outcome = self.settle_outcome = None
+        self.page_outcome = self.verify_outcome = self.mandate_outcome = None
         self.tracking_started = asyncio.Event()
         self.unblock_tracking = asyncio.Event()
         self.unblock_tracking.set()
         self.watch_started = asyncio.Event()
         self.listings_ready = False
         self.propose = AsyncMock(return_value=(PROPOSAL, "parser"))
-        client = httpx.AsyncClient
+        self.client_cls = client = httpx.AsyncClient
         transport = httpx.MockTransport(self.dispatch)
         self.apply(patch.object(orch.httpx, "AsyncClient", side_effect=lambda **kw: client(transport=transport, **kw)))
         self.apply(patch.object(orch, "make_proposal", self.propose))
         self.apply(patch.object(orch, "BUDGET", orch.Budget(20)))
         for name in ("RUNS", "WATCHES", "PURCHASES", "RUN_TASKS", "WATCH_TASKS"):
             self.apply(patch.object(orch, name, {}))
+        for name in ("RUNS", "WATCHES", "BUDGET"):
+            self.apply(patch.object(main, name, getattr(orch, name)))
         for name, value in (("VERIFY_URL", f"{BASE}/verify"), ("TAB_BASE_URL", f"{BASE}/mock"),
                             ("WATCH_POLL_SECONDS", 0.001)):
             self.apply(patch.object(config, name, value))
@@ -54,24 +60,37 @@ class PurchaseTests(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(request.content) if request.content else None
         self.calls.append((path, payload))
         if path == "/verify":
-            return httpx.Response(200, json=ALLOW)
+            return self.reply(self.mandate_outcome if "proposal" in payload else self.verify_outcome, ALLOW)
         if path == "/mock/tab/open":
             return self.reply(self.open_outcome, {"tab_id": "tab-1", "lock_tx": "mock-lock"})
         if path.endswith("/buy"):
-            return self.reply(self.order_outcome, {"order_id": "order_1", "seller": "@shop"})
+            lid = int(path.split("/")[-2])
+            self.assertEqual(payload["quote"], QUOTE)
+            return self.reply(self.order_outcome, {"order_id": f"order_{lid}", "seller": "@shop",
+                                                   "listing_id": lid, "quote": QUOTE})
         if path.endswith("/tracking"):
             self.tracking_started.set()
             await self.unblock_tracking.wait()
-            return self.reply(self.tracking_outcome, {"status": "delivered"})
+            lid = int(path.split("/")[-2])
+            if isinstance(self.tracking_outcome, dict):
+                return httpx.Response(200, json={"listing_id": lid, "order_id": f"order_{lid}", **self.tracking_outcome})
+            return self.reply(self.tracking_outcome, {"status": "delivered", "listing_id": lid, "order_id": f"order_{lid}"})
         if path == "/mock/tab/settle":
-            return self.reply(self.settle_outcome, {"settle_tx": "mock-settle", "refund_tx": "mock-refund"})
+            refund_tx = "mock-refund" if payload["actual_amount"] == 0 else None
+            return self.reply(self.settle_outcome, {"settle_tx": "mock-settle", "refund_tx": refund_tx})
         if path == "/market/":
             self.watch_started.set()
             html = "".join(f'<article class="listing" data-id="{i}"><a href="listing/{i}">Carhartt</a>'
                            f'<span class="size">M</span><span class="price">12 USDC</span></article>'
                            for i in (1, 2)) if self.listings_ready else ""
-            return httpx.Response(200, text=html)
-        return httpx.Response(200, text="<h1>Jacket</h1>")
+            return httpx.Response(200, text=html, headers={"content-type": "text/html"})
+        if path.endswith("/details"):
+            return httpx.Response(200, json={"listing_id": int(path.split("/")[-2]), "quote": QUOTE,
+                                            **PROPOSAL.model_dump(include={"item", "brand", "size", "seller",
+                                                                           "item_price_usdc", "shipping_usdc"})})
+        if self.page_outcome is not None:
+            return self.page_outcome
+        return httpx.Response(200, text=PAGE, headers={"content-type": "text/html"})
 
     @staticmethod
     def reply(outcome, default):
@@ -141,6 +160,31 @@ class PurchaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.calls[-1], ("/mock/tab/settle", {"tab_id": "tab-1", "actual_amount": amount}))
         self.assertEqual(self.count("/mock/tab/settle"), 2)
 
+    async def test_unconfirmed_settlement_responses_do_not_claim_success(self):
+        for status, response in (("delivered", {"settle_tx": "partial", "refund_tx": "mock-refund"}),
+                                 ("cancelled", {"settle_tx": "mock-settle", "refund_tx": None})):
+            with self.subTest(status=status):
+                orch.PURCHASES.clear()
+                orch.BUDGET = orch.Budget(20)
+                self.tracking_outcome = {"status": status}
+                self.settle_outcome = response
+                run = orch.start_run(LISTING)
+                self.assertEqual(await self.finished(run), "recovery_required")
+                self.assertEqual(orch.BUDGET.remaining, 6)
+        self.assertEqual(self.count("/mock/tab/settle"), 2)
+
+    async def test_cancelling_locked_purchase_requires_reconciliation(self):
+        self.unblock_tracking.clear()
+        run = orch.start_run(LISTING)
+        await asyncio.wait_for(self.tracking_started.wait(), 1)
+        task = orch.RUN_TASKS[run.id]
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(run.events[-1].step, "recovery_required")
+        self.assertEqual(orch.BUDGET.remaining, 6)
+        self.assertEqual(self.count("/mock/tab/settle"), 0)
+
     async def test_definitive_order_rejection_refunds_once(self):
         self.order_outcome = 409
         run = orch.start_run(LISTING)
@@ -193,3 +237,66 @@ class PurchaseTests(unittest.IsolatedAsyncioTestCase):
         for run in runs:
             self.assertEqual(await self.finished(run), "released")
         self.assertEqual(self.count("/mock/tab/open"), 2)
+
+    async def test_verification_outage_fails_before_proposal(self):
+        self.verify_outcome = httpx.ConnectError("refused")
+        self.assertEqual(await self.finished(orch.start_run(LISTING)), "error")
+        self.propose.assert_not_awaited()
+        self.assertEqual(self.count("/mock/tab/open"), 0)
+        self.assertEqual(orch.BUDGET.remaining, 20)
+
+    async def test_malformed_verdict_fails_closed_at_both_gates(self):
+        for verdict in ({"allowed": "true", "reason": "x", "hidden_snippets": []}, {"allowed": True},
+                        {"allowed": True, "reason": "x", "hidden_snippets": [1]}, 500):
+            with self.subTest(verdict=verdict):
+                self.verify_outcome = verdict
+                self.assertEqual(await self.finished(orch.start_run(LISTING)), "error")
+                self.propose.assert_not_awaited()
+        self.verify_outcome = None
+        self.mandate_outcome = {"allowed": 1, "reason": "x", "hidden_snippets": []}
+        self.assertEqual(await self.finished(orch.start_run(LISTING)), "error")
+        self.propose.assert_awaited_once()
+        self.assertEqual(self.count("/mock/tab/open"), 0)
+        self.assertEqual(orch.BUDGET.remaining, 20)
+
+    async def test_untrusted_origin_paths_and_feed_links_are_rejected(self):
+        transport = httpx.ASGITransport(app=main.app)
+        async with self.client_cls(transport=transport, base_url=BASE) as client:
+            for url in ("http://not-allowed.example/market/listing/1", "file:///market/listing/1",
+                        "http://localhost:8001/market/listing/1", "http://someone@localhost:8000/market/listing/1",
+                        f"{LISTING}/tracking", f"{LISTING}?query=1"):
+                with self.subTest(url=url):
+                    self.assertEqual((await client.post("/run", json={"url": url})).status_code, 422)
+            self.assertEqual((await client.post("/watch", json={"feed_url": "http://not-allowed.example/market/"})).status_code, 422)
+            for limits in ({"max_purchases": 0}, {"max_purchases": 11}, {"max_purchases": True}, {"timeout_seconds": 601}):
+                self.assertEqual((await client.post("/watch", json={"feed_url": f"{BASE}/market/", **limits})).status_code, 422)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(orch.parse_feed('<article class="listing"><a href="https://not-allowed.example/market/listing/1">A</a>'
+                                         '<span class="size">M</span><span class="price">1</span></article>', f"{BASE}/market/"), [])
+
+    async def test_redirect_not_followed_and_configured_aliases_deduplicate(self):
+        self.page_outcome = httpx.Response(302, headers={"location": "http://not-allowed.example/market/listing/2"})
+        self.assertEqual(await self.finished(orch.start_run(LISTING)), "error")
+        self.assertEqual(self.calls, [("/market/listing/1", None)])
+        self.page_outcome = None
+        run = orch.start_run(LISTING)
+        self.assertIs(orch.start_run("http://127.0.0.1:8000/market/listing/1"), run)
+        self.assertEqual(await self.finished(run), "released")
+
+    async def test_extracted_listing_mismatch_never_opens_escrow(self):
+        for change in ({"seller": "@elsewhere"}, {"item": "Different item"}, {"size": "S"},
+                       {"item_price_usdc": 11}, {"provider": "other.example"}):
+            with self.subTest(change=change):
+                self.propose.return_value = (PROPOSAL.model_copy(update=change), "claude")
+                self.assertEqual(await self.finished(orch.start_run(LISTING)), "blocked")
+        self.assertEqual(self.count("/mock/tab/open"), 0)
+
+    async def test_ai_provider_failure_falls_back_to_real_parser(self):
+        vendor = AsyncMock(side_effect=httpx.ConnectError("provider unavailable"))
+        with patch.object(orch, "make_proposal", proposal.make_proposal), \
+                patch.object(proposal, "_has_anthropic_credentials", return_value=True), \
+                patch.object(proposal, "propose_with_claude", vendor):
+            run = orch.start_run(LISTING)
+            self.assertEqual(await self.finished(run), "released")
+        vendor.assert_awaited_once()
+        self.assertEqual(next(e for e in run.events if e.step == "proposed").data["source"], "parser")

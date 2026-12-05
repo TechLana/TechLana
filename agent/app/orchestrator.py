@@ -22,8 +22,8 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup
 
-from . import config
-from .models import Event
+from . import config, marketplace
+from .models import Event, ListingDetails, VerificationVerdict
 from .proposal import make_proposal
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,11 @@ log = logging.getLogger(__name__)
 TERMINAL_STEPS = {"blocked", "released", "refunded", "recovery_required", "error", "watch_stopped"}
 BUYER = "governed-tab-agent"
 BASE_UNITS = 1_000_000
-REJECTED = {400, 401, 403, 404, 405, 422}
+ORDER_REJECTED = {404, 409, 412, 422}
+
+
+class CapacityError(RuntimeError):
+    pass
 
 
 class EventStream:
@@ -88,7 +92,7 @@ class Budget:
         return True
 
     def restore(self, purchase: "Purchase") -> None:
-        if not purchase.reservation_restored:
+        if purchase.amount and not purchase.reservation_restored and purchase.phase != "released":
             self.committed -= purchase.amount
             purchase.reservation_restored = True
 
@@ -143,20 +147,51 @@ def mandate_now() -> dict:
 
 
 async def _post(client: httpx.AsyncClient, url: str, payload: dict) -> dict:
-    resp = await client.post(url, json=payload)
+    resp = await _request(client, "POST", url, json=payload)
     resp.raise_for_status()
-    return resp.json()
+    return resp.json(object_pairs_hook=_unique_fields)
+
+
+def _unique_fields(pairs: list[tuple]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate upstream JSON fields")
+    return fields
+
+
+async def _request(client: httpx.AsyncClient, method: str, url: str, *, limit: int = 65_536, **kwargs) -> httpx.Response:
+    async with client.stream(method, url, follow_redirects=False, **kwargs) as response:
+        data = bytearray()
+        if response.is_success:
+            async for chunk in response.aiter_bytes(chunk_size=8192):
+                if len(data) + len(chunk) > limit:
+                    raise ValueError("Upstream response exceeds its size limit")
+                data.extend(chunk)
+        return httpx.Response(response.status_code, headers={"content-type": response.headers.get("content-type", "")},
+                              content=bytes(data), request=response.request)
+
+
+async def _html(client: httpx.AsyncClient, url: str) -> str:
+    response = await _request(client, "GET", url, limit=config.MAX_MARKETPLACE_BYTES)
+    response.raise_for_status()
+    if response.headers.get("content-type", "").partition(";")[0].strip().lower() != "text/html":
+        raise ValueError("Expected HTML from the marketplace")
+    return response.text
+
+
+async def _verify(client: httpx.AsyncClient, payload: dict) -> VerificationVerdict:
+    response = await _request(client, "POST", config.VERIFY_URL, json=payload)
+    response.raise_for_status()
+    if response.headers["content-type"].partition(";")[0].strip().lower() != "application/json":
+        raise ValueError("Expected JSON from verification")
+    return VerificationVerdict.model_validate(response.json(object_pairs_hook=_unique_fields), strict=True)
 
 
 def _identifier(body: dict, field: str) -> str:
     value = body.get(field)
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
         raise ValueError(f"Missing or invalid {field}")
     return value
-
-
-def _rejected(exc: Exception) -> bool:
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in REJECTED
 
 
 # ---------------------------------------------------------------- purchase run
@@ -164,6 +199,8 @@ def _rejected(exc: Exception) -> bool:
 async def _fail(run: EventStream, exc: BaseException) -> None:
     purchase = run.purchase
     phase = purchase.phase
+    if phase in {"released", "refunded", "rejected", "failed", "recovery_required"}:
+        return
     if phase in {"escrow_opening", "escrow_locked", "order_placed", "settlement_pending"}:
         purchase.recovery_from = phase
         purchase.phase = "recovery_required"
@@ -204,39 +241,54 @@ async def _purchase(run: EventStream) -> None:
     async with httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, trust_env=False) as client:
         # 1. Fetch the raw listing.
         await run.emit("fetching", f"Fetching {url}")
-        page = await client.get(url)
-        page.raise_for_status()
-        html = page.text
+        html = await _html(client, url)
         await run.emit("fetched", f"Fetched {len(html)} bytes", bytes=len(html))
 
         # 2. Scan the RAW listing for hidden instructions before any model reads it.
         await run.emit("verifying", "Scanning listing for hidden instructions", stage="page")
-        verdict = await _post(client, config.VERIFY_URL, {"url": url, "html": html})
-        if not verdict["allowed"]:
+        verdict = await _verify(client, {"url": url, "html": html})
+        if not verdict.allowed:
             _reject(run)
-            await run.emit("blocked", verdict.get("reason", "Blocked by verification"), stage="page",
-                           hidden_snippets=verdict.get("hidden_snippets", []))
+            await run.emit("blocked", verdict.reason, stage="page",
+                           hidden_snippets=verdict.model_dump()["hidden_snippets"])
             return
+
+        detail_response = await _request(client, "GET", f"{url}/details")
+        detail_response.raise_for_status()
+        details = ListingDetails.model_validate(detail_response.json(), strict=True)
+        if details.listing_id != marketplace.listing_id(url):
+            raise ValueError("Listing details do not match the verified URL")
 
         # 3. Listing is clean: the agent reads it and proposes a purchase.
         await run.emit("proposing", "Agent is reading the listing")
         proposal, source = await make_proposal(html, url)
+        amount_units = base_units(details.item_price_usdc) + base_units(details.shipping_usdc)
+        if (proposal.provider != marketplace.PROVIDER or proposal.item != details.item or
+                proposal.brand != details.brand or proposal.size != details.size or proposal.seller != details.seller or
+                base_units(proposal.item_price_usdc) != base_units(details.item_price_usdc) or
+                base_units(proposal.shipping_usdc) != base_units(details.shipping_usdc) or proposal.estimated_units != 1 or
+                base_units(proposal.ceiling_usdc) != amount_units or base_units(proposal.unit_price_usdc) != amount_units):
+            _reject(run)
+            await run.emit("blocked", "Proposal does not match the marketplace listing", stage="mandate",
+                           hidden_snippets=[])
+            return
+        proposal.purpose = f"Buy {details.item}"
         await run.emit("proposed", f"{proposal.item}, size {proposal.size}: {proposal.ceiling_usdc} USDC "
                        f"incl. shipping, from {proposal.seller}", proposal=proposal.model_dump(), source=source)
 
         await run.emit("verifying", "Checking purchase against the mandate", stage="mandate")
-        verdict = await _post(client, config.VERIFY_URL, {
+        verdict = await _verify(client, {
             "url": url, "html": html, "proposal": proposal.model_dump(), "mandate": mandate_now()})
-        if verdict["allowed"] and not BUDGET.reserve(purchase, base_units(proposal.ceiling_usdc)):
-            verdict = {"allowed": False, "hidden_snippets": [],
-                       "reason": f"{proposal.ceiling_usdc} USDC exceeds remaining budget {BUDGET.remaining} USDC"}
-        if not verdict["allowed"]:
+        reason = verdict.reason
+        if not verdict.allowed or not BUDGET.reserve(purchase, amount_units):
+            if verdict.allowed:
+                reason = f"{proposal.ceiling_usdc} USDC exceeds remaining budget {BUDGET.remaining} USDC"
             _reject(run)
-            await run.emit("blocked", verdict.get("reason", "Outside mandate"), stage="mandate",
-                           hidden_snippets=verdict.get("hidden_snippets", []))
+            await run.emit("blocked", reason, stage="mandate",
+                           hidden_snippets=verdict.model_dump()["hidden_snippets"])
             return
         amount = usdc(purchase.amount)
-        await run.emit("verified", verdict.get("reason", "Allowed"),
+        await run.emit("verified", verdict.reason,
                        purchase=purchase.snapshot(), budget=BUDGET.snapshot())
 
         await run.emit("escrow_locking", f"Locking {amount} USDC in escrow")
@@ -247,23 +299,24 @@ async def _purchase(run: EventStream) -> None:
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             purchase.phase = "budget_reserved"
             raise
-        except httpx.HTTPStatusError as exc:
-            if _rejected(exc):
-                purchase.phase = "budget_reserved"
-            raise
         purchase.tab_id = _identifier(tab, "tab_id")
         purchase.lock_tx = _identifier(tab, "lock_tx")
         purchase.phase = "escrow_locked"
 
-        order = await client.post(f"{url}/buy", json={"buyer": BUYER, "escrow_tx": purchase.lock_tx})
-        if order.status_code in REJECTED | {409}:
+        order = await _request(client, "POST", f"{url}/buy",
+                               json={"buyer": BUYER, "escrow_tx": purchase.lock_tx, "quote": details.quote})
+        if order.status_code in ORDER_REJECTED:
             reason = "Someone else bought it first" if order.status_code == 409 else "Marketplace rejected the order"
             await run.emit("escrow_locked", f"{amount} USDC locked, but the order was rejected",
                            tab_id=purchase.tab_id, lock_tx=purchase.lock_tx, amount_usdc=amount)
             await _settle(client, run, proposal.seller, refund_reason=reason)
             return
         order.raise_for_status()
-        purchase.order_id = _identifier(order.json(), "order_id")
+        ordered = order.json()
+        purchase.order_id = _identifier(ordered, "order_id")
+        if (type(ordered.get("listing_id")) is not int or ordered["listing_id"] != details.listing_id or
+                ordered.get("seller") != details.seller or ordered.get("quote") != details.quote):
+            raise ValueError("Order does not match the verified listing and quote")
         purchase.phase = "order_placed"
         await run.emit("escrow_locked", f"{amount} USDC locked in escrow, order placed",
                        tab_id=purchase.tab_id, lock_tx=purchase.lock_tx, amount_usdc=amount,
@@ -272,9 +325,13 @@ async def _purchase(run: EventStream) -> None:
         deadline = time.monotonic() + config.DELIVERY_TIMEOUT_SECONDS
         last_status = None
         while True:
-            tracking = await client.get(f"{url}/tracking")
+            tracking = await _request(client, "GET", f"{url}/tracking")
             tracking.raise_for_status()
-            status = tracking.json().get("status")
+            tracked = tracking.json()
+            if (type(tracked.get("listing_id")) is not int or tracked["listing_id"] != details.listing_id or
+                    tracked.get("order_id") != purchase.order_id):
+                raise ValueError("Tracking does not match the placed order")
+            status = tracked.get("status")
             if status not in ("awaiting_shipment", "shipped", "delivered", "cancelled"):
                 raise ValueError("Unexpected tracking status")
             if status != last_status:
@@ -312,6 +369,8 @@ async def _settle(client: httpx.AsyncClient, run: EventStream, seller: str, *, r
                        reason=refund_reason, settle_tx=purchase.settle_tx, refund_tx=purchase.refund_tx,
                        purchase=purchase.snapshot(), budget=BUDGET.snapshot())
     else:
+        if "refund_tx" not in settled or settled["refund_tx"] is not None:
+            raise ValueError("Settlement response does not confirm a full release")
         purchase.phase = "released"
         await run.emit("released", f"Delivered. Paid {amount} USDC to {seller}", released_usdc=amount,
                        settle_tx=purchase.settle_tx, purchase=purchase.snapshot(), budget=BUDGET.snapshot())
@@ -322,11 +381,16 @@ def purchase_id(url: str) -> str:
 
 
 def start_run(url: str, *, watcher: EventStream | None = None) -> EventStream | None:
+    url = marketplace.url_for(url)
     key = purchase_id(url)
     if existing := PURCHASES.get(key):
         return None if watcher else RUNS[existing.run_id]
     if watcher and (watcher.done or _used_slots(watcher) >= watcher.info["max_purchases"]):
         return None
+    if len(RUNS) >= config.MAX_RUN_HISTORY:
+        raise CapacityError("Demo run history is full")
+    if len(RUN_TASKS) >= config.MAX_ACTIVE_RUNS:
+        raise CapacityError("Concurrent run capacity reached; retry later")
     run = EventStream("run", url=url, purchase_id=key)
     run.purchase = PURCHASES[key] = Purchase(key, run.id)
     RUNS[run.id] = run
@@ -348,12 +412,17 @@ def parse_feed(html: str, base_url: str) -> list[dict]:
         price = art.select_one(".price")
         if not (a and size and price):
             continue
+        try:
+            url = marketplace.url_for(urljoin(base_url, a["href"]))
+            price_usdc = float(re.sub(r"[^\d.]", "", price.get_text()) or 0)
+        except ValueError:
+            continue
         out.append({
-            "id": art.get("data-id") or a["href"],
-            "url": urljoin(base_url, a["href"]),
+            "id": str(marketplace.listing_id(url)),
+            "url": url,
             "title": a.get_text(strip=True),
             "size": size.get_text(strip=True).removeprefix("Size:").strip().upper(),
-            "price_usdc": float(re.sub(r"[^\d.]", "", price.get_text()) or 0),
+            "price_usdc": price_usdc,
             "sold": art.select_one(".sold") is not None,
         })
     return out
@@ -384,9 +453,7 @@ async def _watch(w: EventStream) -> None:
     seen: set[str] | None = None
     async with httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, trust_env=False) as client:
         while True:
-            resp = await client.get(feed_url)
-            resp.raise_for_status()
-            listings = parse_feed(resp.text, feed_url)
+            listings = parse_feed(await _html(client, feed_url), feed_url)
             if seen is None:  # first poll: remember what's already there, act only on new listings
                 seen = {l["id"] for l in listings}
                 await w.emit("watching", f"Watching {feed_url} ({len(listings)} listings already up)",
@@ -399,7 +466,8 @@ async def _watch(w: EventStream) -> None:
                     await w.emit("listing_seen", f"New: {l['title']} ({l['size']}, {l['price_usdc']} USDC), not a match",
                                  listing=l)
                     continue
-                if _used_slots(w) >= max_purchases or time.monotonic() >= deadline:
+                if (_used_slots(w) >= max_purchases or len(RUN_TASKS) >= config.MAX_ACTIVE_RUNS or
+                        time.monotonic() >= deadline):
                     break
                 seen.add(l["id"])
                 run = start_run(l["url"], watcher=w)
@@ -425,6 +493,9 @@ WATCH_TASKS: dict[str, asyncio.Task] = {}
 
 
 def start_watch(feed_url: str, max_purchases: int, timeout_seconds: float) -> EventStream:
+    feed_url = marketplace.url_for(feed_url, feed=True)
+    if len(WATCHES) >= config.MAX_WATCH_HISTORY or len(WATCH_TASKS) >= config.MAX_ACTIVE_WATCHES:
+        raise CapacityError("Watch capacity reached")
     w = EventStream("watch", feed_url=feed_url, max_purchases=max_purchases, timeout_seconds=timeout_seconds)
     w.run_ids = []
     WATCHES[w.id] = w

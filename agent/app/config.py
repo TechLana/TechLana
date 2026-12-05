@@ -1,8 +1,6 @@
 """Runtime configuration, read from environment variables.
 
-If VERIFY_URL / TAB_BASE_URL are unset, the orchestrator talks to the mock
-endpoints this app serves itself under /mock, so it works before teammates'
-services exist. Switching to the real services is just setting the env vars.
+Verification is required. Simulated payment mode uses the built-in escrow mock.
 """
 
 import os
@@ -14,9 +12,17 @@ def _list(name: str, default: str) -> list[str]:
 
 PORT = int(os.getenv("PORT", "8000"))
 SELF_URL = os.getenv("SELF_URL", f"http://localhost:{PORT}")
+MARKETPLACE_ORIGINS = _list("MARKETPLACE_ORIGINS", f"http://localhost:{PORT},http://127.0.0.1:{PORT}")
+CORS_ORIGINS = _list("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 
-VERIFY_URL = os.getenv("VERIFY_URL", f"{SELF_URL}/mock/verify")
-TAB_BASE_URL = os.getenv("TAB_BASE_URL", f"{SELF_URL}/mock").rstrip("/")
+VERIFY_URL = os.getenv("VERIFY_URL", "http://127.0.0.1:8001/verify")
+PAYMENT_MODE = os.getenv("PAYMENT_MODE", "simulated")
+TAB_BASE_URL = os.getenv("TAB_BASE_URL", f"http://127.0.0.1:{PORT}/mock" if PAYMENT_MODE == "simulated" else "").rstrip("/")
+MAX_ACTIVE_RUNS = 16
+MAX_ACTIVE_WATCHES = 8
+MAX_RUN_HISTORY = 1000
+MAX_WATCH_HISTORY = 128
+MAX_MARKETPLACE_BYTES = 2_000_000
 
 # The shopper's mandate. Prices are scaled to devnet faucet amounts (20 USDC per request).
 MANDATE = {

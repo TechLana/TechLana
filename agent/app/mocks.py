@@ -94,6 +94,11 @@ def verify(req: VerifyRequest):
 _tabs: dict[str, float] = {}
 
 
+@router.get("/health")
+def health():
+    return {"ok": True, "payment_mode": "simulated"}
+
+
 def _fake_sig() -> str:
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     return "MOCK" + "".join(secrets.choice(alphabet) for _ in range(84))
