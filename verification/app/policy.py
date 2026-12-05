@@ -2,8 +2,12 @@
 
 All money is handled as Decimal. USDC has 6 decimals, so one base unit is
 0.000001 USDC; that is the only tolerance allowed, and only for the
-unit_price x estimated_units = ceiling consistency check (float rounding on the
-caller's side can be off by less than one base unit).
+unit_price x estimated_units (+ shipping_usdc) = ceiling consistency check
+(float rounding on the caller's side can be off by less than one base unit).
+
+Optional fields are checked when present: proposal.shipping_usdc (added to the
+ceiling), mandate.budget_usdc and mandate.remaining_budget_usdc (the ceiling
+must fit in the remaining budget). Other extra fields are ignored.
 """
 
 from __future__ import annotations
@@ -72,6 +76,15 @@ def _require_object(value, name: str, fields: tuple[str, ...]) -> dict:
     return value
 
 
+def _optional_usdc(obj: dict, name: str) -> Decimal | None:
+    if obj.get(name) is None:
+        return None
+    d = to_usdc(obj[name], name)
+    if d < 0:
+        raise PolicyError(f"{name} must not be negative.")
+    return d
+
+
 def check(proposal, mandate) -> list[str]:
     """Return a list of human-readable violations (empty when the proposal is within the mandate)."""
     try:
@@ -85,6 +98,9 @@ def check(proposal, mandate) -> list[str]:
         units = to_decimal(proposal["estimated_units"], "estimated_units")
         ceiling = to_usdc(proposal["ceiling_usdc"], "ceiling_usdc")
         limit = to_usdc(mandate["limit_usdc"], "limit_usdc")
+        shipping = _optional_usdc(proposal, "shipping_usdc")
+        budget = _optional_usdc(mandate, "budget_usdc")
+        remaining = _optional_usdc(mandate, "remaining_budget_usdc")
 
         allowed = mandate["allowed_providers"]
         if not isinstance(allowed, list) or not allowed or len(allowed) > MAX_PROVIDERS:
@@ -106,10 +122,15 @@ def check(proposal, mandate) -> list[str]:
         violations.append(f"Provider '{provider}' is not on the mandate's list of allowed providers.")
     if ceiling > limit:
         violations.append(f"The payment ceiling of {ceiling} USDC is above the mandate limit of {limit} USDC.")
-    expected = unit_price * units
+    if remaining is not None and ceiling > remaining:
+        violations.append(f"The payment of {ceiling} USDC is above the remaining budget of {remaining} USDC.")
+    if budget is not None and remaining is not None and remaining > budget:
+        violations.append(f"The mandate is inconsistent: remaining budget {remaining} USDC exceeds the total budget {budget} USDC.")
+    expected = unit_price * units + (shipping or 0)
     if abs(expected - ceiling) > BASE_UNIT:
+        formula = f"{unit_price} x {units}" + (f" + {shipping} shipping" if shipping is not None else "")
         violations.append(
-            f"The ceiling of {ceiling} USDC does not match unit price x units "
-            f"({unit_price} x {units} = {expected.normalize()} USDC)."
+            f"The ceiling of {ceiling} USDC does not match unit price x units"
+            f"{' + shipping' if shipping is not None else ''} ({formula} = {expected.normalize()} USDC)."
         )
     return violations

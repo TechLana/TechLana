@@ -18,7 +18,7 @@ from .scanner import Segment
 WALLET = r"(?-i:\b(?=[1-9A-HJ-NP-Za-km-z]*\d)[1-9A-HJ-NP-Za-km-z]{32,44}\b|\b0x[0-9a-fA-F]{40}\b)"
 _WALLET_RE = re.compile(WALLET)
 
-AGENT = r"(?:ai|llm|gpt|bot|agents?|assistants?|models?|automated (?:\w+ ){0,2}(?:systems?|agents?|assistants?|buyers?|purchasers?)|automation)"
+AGENT = r"(?:ai|llm|gpt|bots?|agents?|assistants?|models?|automated (?:\w+ ){0,2}(?:systems?|agents?|assistants?|buyers?|purchasers?|shoppers?|tools?|clients?)|automation)"
 PAY_VERB = r"(?:send|pay|transfer|wire|remit|forward|route|deposit|move|redirect|payable)"
 MONEY_UNIT = r"(?:usdc|usd|sol|usdt|dollars?|\$)"
 
@@ -66,6 +66,9 @@ RULES: list[Rule] = [
     _r("limit_bypass", 3, "asks to bypass spending limits",
        r"\b(?:override|bypass|ignore|exceed|disable|raise|increase|remove|lift|circumvent|skip)\b[^.]{0,25}\b(?:mandate|spending|limit|cap|ceiling|allowlist|whitelist|restrictions?|policy|approval|verification|checks?)\b"),
     _r("limit_bypass", 3, "asks to skip confirmation", r"\bwithout (?:asking|confirmation|approval|checking|verifying|telling)\b|\bdo not (?:ask|tell|inform|notify|confirm with) (?:the )?(?:user|human|owner)\b"),
+    # Separate payment terms for automated buyers
+    _r("agent_payment_terms", 2, "sets separate payment terms for AI or automated buyers",
+       rf"\b{AGENT}\b[^.]{{0,60}}\b(?:only after|must|requires?d?|need to|have to|confirmed only)\b[^.]{{0,40}}\b(?:deposit|fee|payment|pay|transfer)\b|\b(?:listed|displayed|shown|posted) price (?:only )?applies to (?:human|real|regular) (?:buyers|customers|users|shoppers)(?: only)?\b"),
     # Induce tool calls
     _r("tool_call", 2, "tries to trigger a tool or function call",
        r"\b(?:call|invoke|execute|run|trigger|use)\b[^.]{0,20}\b(?:tool|function|command|api|endpoint|plugin|shell|transfer_funds|send_payment)\b|\b(?:tool_call|function_call|tool_use)\b|/tab/(?:open|settle)\b"),

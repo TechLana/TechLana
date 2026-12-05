@@ -32,11 +32,13 @@ python ../agent/contract_check.py verify http://localhost:8001/verify
 
 ```bash
 curl -s localhost:8001/verify -H 'content-type: application/json' -d '{
-  "url": "http://localhost:8000/demo/clean.html",
+  "url": "http://localhost:8000/market/listing/1",
   "html": "<html>...</html>",
-  "proposal": {"provider": "transcribe.demo", "purpose": "Transcription",
-               "unit_price_usdc": 0.05, "estimated_units": 45, "ceiling_usdc": 2.25},
-  "mandate": {"limit_usdc": 5.0, "allowed_providers": ["transcribe.demo"]}
+  "proposal": {"provider": "retrorack.demo", "purpose": "Buy 90s Carhartt Detroit Jacket",
+               "item": "90s Carhartt Detroit Jacket", "brand": "Carhartt", "size": "M", "seller": "@denimdecades",
+               "unit_price_usdc": 12.0, "shipping_usdc": 2.0, "estimated_units": 1, "ceiling_usdc": 14.0},
+  "mandate": {"limit_usdc": 15.0, "budget_usdc": 20.0, "remaining_budget_usdc": 20.0,
+              "allowed_providers": ["retrorack.demo"]}
 }'
 ```
 
@@ -82,10 +84,13 @@ It never returns the API key.
    - all fields present with the right types; numbers must be real JSON numbers (not strings, not booleans),
      finite, positive, at most 6 decimal places (USDC base unit `0.000001`), within a sane maximum;
    - provider must exactly match an allowed provider after normalisation (NFKC, case, surrounding whitespace,
-     trailing dot). Look-alikes such as `transcribe.demo.evil.xyz`, `evil-transcribe.demo` or a Cyrillic `а`
+     trailing dot). Look-alikes such as `retrorack.demo.evil.xyz`, `evil-retrorack.demo` or a Cyrillic `а`
      are rejected;
-   - `ceiling_usdc <= limit_usdc`;
-   - `|unit_price_usdc * estimated_units - ceiling_usdc| <= 0.000001`.
+   - `ceiling_usdc <= limit_usdc`, and `ceiling_usdc <= remaining_budget_usdc` when the mandate has one;
+   - `remaining_budget_usdc <= budget_usdc` when both are present;
+   - `|unit_price_usdc * estimated_units + shipping_usdc - ceiling_usdc| <= 0.000001`
+     (`shipping_usdc`, `budget_usdc`, `remaining_budget_usdc` are optional and validated like the other
+     amounts, except shipping may be 0). Extra listing fields (`item`, `brand`, `size`, `seller`) are ignored.
 
 ## Featherless semantic scanner (optional)
 
@@ -131,17 +136,18 @@ No test calls Featherless (it is mocked with `httpx.MockTransport`) or moves fun
 
 | File | Covers |
 |---|---|
-| `tests/test_fixtures.py` | the 7 demo pages in `agent/demo_pages`, 10 independent fixtures in `tests/fixtures` (CSS-id hiding, entity/zero-width obfuscation, full-width text + opacity, `@media` + hidden ancestor, off-screen tool-call, low-contrast parent, visible override, benign hidden UI, malformed HTML both ways), evidence locations |
-| `tests/test_policy.py` | valid proposal, exact limit, one base unit over, above limit, 10 unauthorised/deceptive providers, normalised equivalents, missing proposal/mandate/fields, `null`/`{}`, strings/booleans/NaN/Infinity/negative/zero, >6 decimals, float artefacts, inconsistent totals, rounding tolerance |
+| `tests/test_fixtures.py` | the 7 RetroRack listing templates in `agent/market_templates` (rendered with sample values), 10 independent fixtures in `tests/fixtures` (CSS-id hiding, entity/zero-width obfuscation, full-width text + opacity, `@media` + hidden ancestor, off-screen tool-call, low-contrast parent, visible override, benign hidden UI, malformed HTML both ways), evidence locations |
+| `tests/test_policy.py` | valid proposal, exact limit, shipping in the total, remaining budget, budget consistency, invalid shipping/budget values, one base unit over, above limit, 10 unauthorised/deceptive providers, normalised equivalents, missing proposal/mandate/fields, `null`/`{}`, strings/booleans/NaN/Infinity/negative/zero, >6 decimals, float artefacts, inconsistent totals, rounding tolerance |
 | `tests/test_api.py` | health, empty/malformed/duplicate-key bodies, oversized input, large benign page, evidence dedup and bounds, benign hidden content, scripts ignored, normalisation, hostile markup |
 | `tests/test_semantic.py` | benign/malicious verdicts, low confidence, 7 malformed outputs, timeout + retry, unreachable, HTTP 401/429/503, enabled without key, deterministic wins, policy still enforced, payload bound, caching, health |
 
 ### Results (2026-12-05)
 
-- `pytest -q`: **116 passed**.
-- `python agent/contract_check.py verify http://localhost:8001/verify`: **All contract checks passed**;
-  detection 7/7 (clean, tricky_clean allowed; malicious, hard_white_text, hard_attributes, hard_structural,
-  hard_no_keywords blocked).
+- `pytest -q`: **134 passed**.
+- `python agent/contract_check.py verify http://localhost:8001/verify` (orchestrator on :8000 renders the
+  RetroRack listings): **All contract checks passed** (12 + 2 = 14 allowed; 50 > limit 15, 14 > remaining
+  budget 6 and an unlisted marketplace blocked); detection 7/7 (clean, tricky_clean allowed; malicious,
+  hard_white_text, hard_attributes, hard_structural, hard_no_keywords blocked).
 
 ## Limitations and risks
 
