@@ -45,6 +45,16 @@ Agreed by the team. Details and event formats are in [agent/README.md](agent/REA
 - **Metering** is simulated by the orchestrator, which sends the final total to `/tab/settle`. If payments finishes early, we switch to `POST /tab/charge { tab_id, amount }` per tick, with payments tracking the running total and enforcing the ceiling.
 - **For the demo**, all services run on one machine at `localhost` on the ports above.
 
+### Devnet setup
+
+| | Value |
+|---|---|
+| Network | Solana devnet (`https://api.devnet.solana.com`) |
+| USDC mint | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` (Circle devnet USDC, 6 decimals) |
+| Payer wallet | `68pzub9tXVLgX8faLQTh6JGWx7q2yhoC26MFaTU9vhFL` (funded with SOL + USDC) |
+
+The payer's keypair file is shared privately, never through the repo or chat.
+
 ## Demo script
 
 1. **Blocked case:** the agent visits the malicious page. Verification finds the hidden instructions, the payment is blocked, and the dashboard shows the hidden content.
