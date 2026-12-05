@@ -31,3 +31,8 @@ venv/
 
 # Logs
 *.log
+
+# Solana keypairs (never commit)
+id.json
+*keypair*.json
+*-wallet.json
