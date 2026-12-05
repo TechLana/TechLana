@@ -79,7 +79,9 @@ if [ ! -x "$ROOT/agent/.venv/bin/uvicorn" ]; then
   echo "  orchestrator: setting up agent/.venv (first run only)..."
   python3 -m venv "$ROOT/agent/.venv" && "$ROOT/agent/.venv/bin/pip" install -q -r "$ROOT/agent/requirements.txt" || exit 1
 fi
-(cd "$ROOT/agent" && PORT=$ORCH_PORT exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$ORCH_PORT") \
+ENV_ARGS=()
+[ -f "$ROOT/agent/.env" ] && ENV_ARGS=(--env-file .env)   # e.g. ANTHROPIC_API_KEY
+(cd "$ROOT/agent" && PORT=$ORCH_PORT exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$ORCH_PORT" ${ENV_ARGS[@]+"${ENV_ARGS[@]}"}) \
   >"$LOGS/orchestrator.log" 2>&1 &
 PIDS+=($!)
 if ! wait_for_port orchestrator "$ORCH_PORT" 30; then
