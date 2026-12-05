@@ -1,6 +1,6 @@
 # Agent + orchestration
 
-A buying agent for vintage fashion. It watches a marketplace feed, jumps on new listings that match what the shopper wants, and buys them safely: every listing is checked for hidden instructions, every purchase against the shopper's mandate, and the money sits in escrow until the item is delivered.
+A demo buying agent for vintage fashion. It watches RetroRack, checks pages with the real verifier, checks purchases against the shopper's mandate, and simulates escrow, delivery, release and refund. Funded operation is blocked.
 
 ```
 watch feed ── new listing matches brand + size? ──► purchase run
@@ -12,26 +12,22 @@ agent reads listing → purchase proposal → verify against mandate ──► b
                                                │ allowed
                                                ▼
                  lock price in escrow → place order → track delivery
-                     │ delivered                     │ cancelled / timed out / sold first
+                     │ delivered                     │ definitively cancelled / sold first
                      ▼                               ▼
               release to seller                  refund in full
 ```
 
-The raw listing goes to verification **before** any model reads it, so hidden instructions never reach the agent. Escrow amounts are computed in code (price + shipping), never taken from the model.
+The raw listing goes to verification **before** any model reads it. The scanner is heuristic. The escrow amount uses the trusted RetroRack quote, not model output. Unknown order, tracking or settlement outcomes require reconciliation rather than a guessed refund.
 
 ## Run it
 
 ```bash
-cd agent
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000 --env-file .env   # .env holds ANTHROPIC_API_KEY (optional)
-
-# in another terminal: runs every scenario and checks the results
-python smoke_test.py
+./run_demo.sh simulated
+# In another terminal, from the repo root, on a fresh default-budget instance:
+agent/.venv/bin/python agent/smoke_test.py
 ```
 
-Without setup it uses built-in **mocks** for verification and payments, and the **RetroRack** demo marketplace at http://localhost:8000/market/.
+The real deterministic verification service is mandatory. The launcher probes it and uses mock **payments** only. See [the root README](../README.md) for the funded-mode gate and [DEMO.md](../DEMO.md) for the presentation.
 
 ## RetroRack, the demo marketplace
 
@@ -41,10 +37,11 @@ A fictional vintage marketplace served by the orchestrator. The feed auto-refres
 |---|---|
 | `GET /market/` | Live feed, newest first. This is what the agent watches. |
 | `GET /market/listing/{id}` | Listing page. This is what verification scans and the agent reads. |
+| `GET /market/listing/{id}/details` | Structured identity, seller, item, size, price breakdown and quote used to bind the proposal to the listing. |
 | `POST /market/drop {kind}` | **Demo control:** make a new listing appear. Returns `{id, url, title, kind}`. |
 | `GET /market/kinds` | Available kinds |
-| `POST /market/listing/{id}/buy` | Place the order. First buyer wins; later ones get 409. |
-| `GET /market/listing/{id}/tracking` | `{status}`: `awaiting_shipment` → `shipped` → `delivered`, or `cancelled` |
+| `POST /market/listing/{id}/buy` | Place the order. First buyer wins; later ones get 409. The agent includes the expected quote; a changed quote returns 412. |
+| `GET /market/listing/{id}/tracking` | Returns order/listing IDs and `status`: `awaiting_shipment` → `shipped` → `delivered`, or `cancelled`. |
 
 Listing kinds for `/market/drop` (prices scaled to devnet faucet amounts):
 
@@ -68,20 +65,24 @@ Set in `.env` or the environment (see `.env.example`):
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `VERIFY_URL` | verification `POST /verify` | built-in mock |
-| `TAB_BASE_URL` | payments service (`/tab/open`, `/tab/settle`) | built-in mock |
+| `VERIFY_URL` | required real verification `POST /verify` | `http://127.0.0.1:8001/verify` |
+| `PAYMENT_MODE` | `simulated` or blocked `funded` | `simulated` |
+| `TAB_BASE_URL` | mock payments base in simulated mode | built-in `/mock` |
+| `SELF_URL` | canonical RetroRack origin | `http://localhost:8000` |
+| `MARKETPLACE_ORIGINS` | exact allowed aliases of the same RetroRack instance | localhost and 127.0.0.1 on the orchestrator port |
+| `CORS_ORIGINS` | exact allowed browser origins | localhost and 127.0.0.1 on port 3000 |
 | `MANDATE_LIMIT_USDC` | max per item, incl. shipping | `15` |
 | `MANDATE_BUDGET_USDC` | total budget across purchases | `20` |
 | `MANDATE_ALLOWED_MARKETPLACES` | allowlist | `retrorack.demo` |
 | `WANT_KEYWORDS` | comma-separated; title must contain one | `levi's 501,carhartt,barbour` |
 | `WANT_SIZES` | comma-separated; size must be one | `M,W32` |
-| `DELIVERY_TIMEOUT_SECONDS` | refund if not delivered by then | `20` |
+| `DELIVERY_TIMEOUT_SECONDS` | require reconciliation if delivery still unknown | `20` |
 | `MOCK_SHIP_AFTER` / `MOCK_DELIVER_AFTER` | mock delivery timing, seconds | `2` / `5` |
 | `ANTHROPIC_API_KEY` | Claude reads listings; otherwise a parser | unset |
 
 ## What the orchestrator sends to teammates' services
 
-Unchanged from before the pivot, so verification and payments need no changes.
+HTTP payload shapes remain compatible with the previous demo. The funded integration needs additional guarantees below.
 
 `/verify` is called **twice**:
 
@@ -89,28 +90,32 @@ Unchanged from before the pivot, so verification and payments need no changes.
 2. `{url, html, proposal, mandate}`: mandate check.
 
 `proposal` keeps the original fields and adds listing details:
-`{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc, item, brand, size, seller, item_price_usdc, shipping_usdc}`. `provider` is the marketplace; `estimated_units` is always 1; `unit_price_usdc` and `ceiling_usdc` are both the total (item + shipping), because verification requires unit price × units = ceiling. `item_price_usdc` and `shipping_usdc` are the breakdown, for display. All money fields are computed in code, never by the model.
+`{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc, item, brand, size, seller, item_price_usdc, shipping_usdc}`. Marketplace identity comes from the configured origin, not an extracted label. Extracted fields must match the trusted listing and quote. `estimated_units` is 1; `unit_price_usdc` and `ceiling_usdc` are both item plus shipping. Order and tracking responses must match the listing and order. Redirects are not followed; only literal supported paths on configured origins are accepted. The seller handle is not a verified seller wallet.
 
-`mandate` is `{limit_usdc, budget_usdc, remaining_budget_usdc, allowed_providers}`. The orchestrator also enforces the budget itself.
+`mandate` is `{limit_usdc, budget_usdc, remaining_budget_usdc, allowed_providers}`. Both gates require a complete verdict with literal boolean `allowed`; verifier errors fail closed. The orchestrator rechecks and reserves the exact available balance atomically in integer micro-USDC.
 
 Escrow uses the same payments calls: `/tab/open {ceiling, purpose}` locks the price, then `/tab/settle {tab_id, actual_amount}` with **`actual_amount = ceiling` releases to the seller** or **`0` refunds the buyer**.
+
+The transaction phases are `pending`, `budget_reserved`, `escrow_opening`, `escrow_locked`, `order_placed`, `settlement_pending`, and the terminal phases `released`, `refunded`, `recovery_required`, `rejected`, and `failed`. A confirmed inability to connect for opening restores the reservation; after dispatch, an error or malformed payment response is not proof that no payment happened. Ambiguous operations retain their reservations. No automatic retries or refunds are sent when outcomes are unknown.
+
+The same listing across aliases, manual runs, and all watchers shares one stable purchase ID. A manual duplicate returns the existing run ID when pending, locked, awaiting reconciliation, released or refunded. Only pre-escrow failures/rejections allow a new attempt; a refunded listing releases its watcher slot but remains deduplicated for safety. A watch's max counts active, released and ambiguous attempts; rejected/refunded attempts free slots. Stopping the watcher stops discovery only. State is single-process, bounded, and volatile; production needs authentication and durable idempotency, status lookups, and reconciliation before enabling funds.
 
 ## API for the dashboard
 
 | Endpoint | Returns |
 |---|---|
-| `GET /status` | mandate, wants, budget, feed URL |
-| `POST /watch {feed_url, max_purchases?, timeout_seconds?}` | `{watch_id}` |
+| `GET /status`, `GET /health` | Includes `payment_mode` (show mock labels when `simulated`) |
+| `POST /watch {feed_url, max_purchases?, timeout_seconds?}` | `{watch_id}`; max 1–10, timeout >0 and ≤600 seconds |
 | `GET /watches/{id}/events` | SSE for the watcher |
 | `POST /watches/{id}/stop` | stop watching |
 | `POST /run {url}` | `{run_id}`: buy one listing directly |
 | `GET /runs/{id}` / `GET /runs/{id}/events` | purchase run summary / SSE |
 
-Each event is `{seq, step, message, data, ts}`.
+Each event is `{seq, step, message, data, ts}`; SSE now also emits `id: <stream_id>:<seq>`. Without a resume ID it replays from zero. Send `Last-Event-ID` for the same stream to resume after that event; invalid IDs return 400. Streams close after a terminal event; resuming after the last terminal event returns 204. Close EventSource on a terminal event and render evidence as text.
 
 **Watcher steps:** `watching` → (`listing_seen` | `listing_matched`)… → `watch_stopped`. A `listing_matched` event carries `data.run_id`: open `/runs/{run_id}/events` to follow that purchase.
 
-**Purchase steps:** `started` → `fetching` → `fetched` → `verifying` (`data.stage = "page"`) → **`blocked`** *or* `proposing` → `proposed` → `verifying` (`stage = "mandate"`) → **`blocked`** *or* `verified` → `escrow_locking` → `escrow_locked` → `tracking` (one per status change) → `releasing` → **`released`**, *or* `refunding` → **`refunded`**. Any failure ends with `error`.
+**Purchase steps:** `started` → `fetching` → `fetched` → `verifying` (`data.stage = "page"`) → **`blocked`** *or* `proposing` → `proposed` → `verifying` (`stage = "mandate"`) → **`blocked`** *or* `verified` → `escrow_locking` → `escrow_locked` → `tracking` → `releasing` → **`released`**, *or* `refunding` → **`refunded`**. Failures end in **`error`** when safe, or **`recovery_required`** with the budget still committed when ambiguous. `GET /runs/{id}` adds `purchase_id` and `purchase` (phase, amount and known identifiers). Invalid inputs return 422 and capacity limits return 429.
 
 | Step | data |
 |---|---|
@@ -122,6 +127,7 @@ Each event is `{seq, step, message, data, ts}`.
 | `tracking` | `status` |
 | `released` | `released_usdc`, `settle_tx`, `budget` |
 | `refunded` | `refund_usdc`, `reason`, `settle_tx`, `refund_tx`, `budget` |
+| `recovery_required` | `purchase` with `recovery_from`, `intended_action`, known tab/order/transaction IDs, and `budget`; manual reconciliation needed. |
 
 Browser example:
 
@@ -144,8 +150,8 @@ fetch(`${base}/market/drop`, { method: "POST", headers: { "Content-Type": "appli
 
 ```bash
 python contract_check.py verify      # http://localhost:8001/verify
-python contract_check.py payments    # http://localhost:8002 (moves 0.05 devnet USDC, refunds 0.03)
-python contract_check.py mock        # self-test against the built-in mocks
+python contract_check.py payments --allow-devnet-funds  # explicit funded opt-in, NOT for routine tests
+python contract_check.py mock        # mock contract; expected to fail scanner cases
 ```
 
-It checks field names and types, both `/verify` calls, the per-item, budget and allowlist blocks, and that transaction fields are real Solana signatures. The verify check also prints a detection table over every listing kind above. It needs the orchestrator running (`ORCH_URL`, default `http://localhost:8000`) to render the listings.
+The verification checker requires valid verdicts, mandate/limit/arithmetic checks and all seven detection cases. It exits nonzero for any miss or false positive. It needs the orchestrator running (`ORCH_URL`, default `http://localhost:8000`) to render the listings.

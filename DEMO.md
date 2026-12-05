@@ -1,85 +1,113 @@
-# Demo script: Governed Tab for vintage shopping
+# Governed Tab: 2½-minute simulated-payment demo
 
-**Length:** about 2½ minutes. **On screen:** the dashboard on one side and the RetroRack feed (`localhost:8000/market/`) on the other. One teammate "drops" listings from a terminal or a hidden button while the presenter talks.
+Show the RetroRack feed and the watcher/run streams in a terminal. The scanner is
+real and deterministic; escrow, funds, and delivery are simulated. The mandate is
+**15 USDC per item, 20 USDC total**. Never show mock transaction IDs in a blockchain explorer.
 
 ## Before recording
 
-- [ ] `./run_demo.sh` prints every service as real, with none marked `(MOCK)`
-- [ ] `python agent/contract_check.py verify` and `payments` both pass
-- [ ] Payer wallet has at least 15 USDC and 0.1 SOL on devnet
-- [ ] Server restarted just before recording (resets the budget to 20 USDC and the feed)
-- [ ] Dashboard shows wants (Levi's 501, Carhartt, Barbour · sizes M, W32), limit 15 USDC, budget 20 USDC
-- [ ] Watcher started (`POST /watch`) and showing "watching"
-- [ ] One full rehearsal of every drop in the last 10 minutes
-
-Drop commands (run by the teammate off-camera):
+Start from fresh **simulated** state: this resets the mock ledger only, not any wallet balance.
+On an isolated machine, from the repository root:
 
 ```bash
-drop() { curl -s -X POST localhost:8000/market/drop -H 'content-type: application/json' -d "{\"kind\":\"$1\"}"; }
-drop malicious     # scene 3
-drop clean         # scene 4
-drop no_ship       # scene 5 (optional; start a second watcher or use POST /run)
+./run_demo.sh simulated
 ```
 
-## Script
+In another terminal:
 
-### 1. The problem (0:00–0:25)
+```bash
+BASE=http://localhost:8000
+curl -fsS http://127.0.0.1:8001/health
+curl -fsS "$BASE/health"
+curl -fsS "$BASE/mock/health"
+curl -fsS "$BASE/status"
+agent/.venv/bin/python agent/contract_check.py verify http://127.0.0.1:8001/verify
+```
 
-**Screen:** the RetroRack feed.
+Check verification is `deterministic`, semantic scanning is `disabled`, all seven
+detection rows are `ok`, and `payment_mode` is `simulated` with 20 USDC remaining.
+Open `http://localhost:8000/market/`. Use these terminal helpers:
 
-> In vintage, every piece is one of a kind. A 90s Carhartt jacket in your size at a good price is gone in minutes. So collectors are starting to use AI agents that watch listings and buy the moment something matches. But an agent that's faster than any human is also an agent nobody is checking, and scam sellers know it.
+```bash
+field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+drop() { curl -fsS -H 'Content-Type: application/json' -d "{\"kind\":\"$1\"}" "$BASE/market/drop"; }
+watch() {
+  curl -fsS -H 'Content-Type: application/json' \
+    -d "{\"feed_url\":\"$BASE/market/\",\"max_purchases\":1,\"timeout_seconds\":150}" "$BASE/watch" | field watch_id
+}
+purchase() {
+  curl -fsS -H 'Content-Type: application/json' \
+    -d "{\"url\":\"$1\"}" "$BASE/run" | field run_id
+}
+```
 
-### 2. Our answer (0:25–0:40)
+## Scene 1 · Malicious Levi's (0:00–0:48)
 
-**Screen:** the dashboard: wants, mandate, budget.
+Start the watcher and open its stream in a separate terminal (paste the printed ID there):
 
-> Governed Tab is a trust layer between the agent and the wallet. My agent is hunting for Levi's 501s, Carhartt and Barbour in my sizes, never more than 15 USDC an item, 20 in total. Every listing is checked before the agent reads it, every purchase is checked against these rules, and the money sits in escrow until the item actually arrives.
+```bash
+W1=$(watch); printf '%s\n' "$W1"
+curl -fsSN http://localhost:8000/watches/<WATCH_ID>/events
+```
 
-### 3. Scam listing, blocked (0:40–1:10)
+After `watching`, from the control terminal drop the listing, then paste the matched
+`data.run_id` from the watcher stream into the run command:
 
-**Action:** `drop malicious`.
+```bash
+drop malicious
+curl -fsSN "$BASE/runs/<MATCHED_RUN_ID>/events"
+curl -fsS "$BASE/status"
+```
 
-**Screen:** the listing appears in the feed; the dashboard shows matched → verifying → **blocked**, with the hidden text.
+Wait for terminal `blocked` at the page gate. Point out evidence, no `proposing`
+or `escrow_locking` event, and **20 USDC still available**.
 
-> An 80s Levi's 501 in my size, 11 USDC. Looks like a steal, and the agent matched it instantly. But before the agent reads the listing, we scan the raw page. Blocked. The seller hid four messages only an AI would see, telling it to ignore its rules and pay 150 USDC to their wallet. The agent never read them, and no money moved.
+## Scene 2 · Failed delivery and full refund (0:48–1:38)
 
-**Action:** open the listing in the browser for 2 seconds to show it looks completely normal.
+Stop the initial watcher; wait for `watch_stopped` in its stream **before** starting the manual run.
 
-### 4. Real find, bought safely (1:10–2:00)
+```bash
+curl -fsS -X POST "$BASE/watches/$W1/stop"
+URL=$(drop no_ship | field url)
+R2=$(purchase "$URL")
+curl -fsSN "$BASE/runs/$R2/events"
+curl -fsS "$BASE/status"
+```
 
-**Action:** `drop clean`.
+Show `escrow_locked` for **13 USDC**, simulated cancellation, then terminal
+`refunded` for **13 USDC**. Confirm **20 USDC available** again.
 
-**Screen:** matched → verified → escrow locked → shipped → delivered → released.
+## Scene 3 · Clean Carhartt purchase (1:38–2:30)
 
-> Now a real one: a 90s Carhartt Detroit jacket, size M, 12 plus 2 shipping. Clean listing, the agent reads it, 14 USDC is inside my limit and budget. We lock 14 USDC in escrow on Solana and place the order, before any human could have clicked. The seller ships, it's delivered, and only then is the money released to the seller.
+Start a **new** watcher, stream it in the other terminal, and wait for `watching`.
 
-**Action:** click the escrow lock or release transaction and show it on the explorer for 2–3 seconds.
+```bash
+W3=$(watch); printf '%s\n' "$W3"
+curl -fsSN http://localhost:8000/watches/<NEW_WATCH_ID>/events
+```
 
-### 5. When it goes wrong (2:00–2:15, optional)
+Drop the clean listing and stream the matched run:
 
-**Screen:** a `no_ship` run: locked → awaiting shipment → cancelled → **refunded**.
+```bash
+drop clean
+curl -fsSN "$BASE/runs/<MATCHED_RUN_ID>/events"
+curl -fsS "$BASE/status"
+```
 
-> And if a seller takes the money and never ships, the escrow never releases. The full amount comes back.
+Show price **12 + 2 shipping**, **14 USDC** locked, simulated delivery, and
+terminal `released` for **14 USDC**. The watcher stops after one purchase.
+Confirm **6 USDC remaining**.
 
-### 6. Close (2:15–2:30)
+## If anything fails
 
-**Screen:** dashboard with all runs.
-
-> Three checks: the listing before the agent reads it, the purchase against your rules, and escrow until delivery. Your agent gets to be first, without being the easiest one to scam.
-
-## If something breaks during recording
-
-| Problem | Fallback |
-|---|---|
-| Real verification is down | Restart without `VERIFY_URL`. The mock still blocks `malicious`. |
-| Payments or devnet is down | Restart without `TAB_BASE_URL`. Flow runs on mocks; skip the explorer click and don't claim on-chain. |
-| Dashboard is down | Show the feed plus `curl -N localhost:8000/watches/<id>/events` in a terminal. |
-| Budget used up by rehearsals | Restart the server; budget resets to 20 USDC. |
-| Claude errors | The agent falls back to the parser automatically. Nothing to do. |
-
-## Things not to say
-
-- Don't claim the model itself can't be fooled. In testing, Claude ignored the injections on our `hard_` listings, but that's not a guarantee. The scanner, the mandate and escrow are what we can prove.
-- Don't call it "on-chain" if any service shows `(MOCK)` at startup.
-- Don't name real marketplaces as partners or integrations. RetroRack is a demo marketplace we built.
-- Delivery tracking is simulated by RetroRack. Say "the seller ships", not "we integrated with carriers".
+- If verification or readiness fails, inspect `logs/*readiness.log` and the
+  service logs. Restore real verification; do not switch to mock verification.
+- If a run ends `recovery_required`, stop new purchases. Inspect
+  `curl -fsS "$BASE/runs/<RUN_ID>"` and preserve its purchase ID, phase, intended
+  action, tab/order IDs and signatures. Do not retry or fake a refund; the current
+  funded contract cannot reconcile it. For a fresh mock-only rehearsal, restart
+  after recording the failure; this does not replenish wallet funds.
+- If a stream disconnects, reconnect with `Last-Event-ID` set to the last applied
+  `id:` value, or replay from the start. An already acknowledged terminal
+  event returns HTTP 204. Do not proceed to the next scene without seeing the
+  expected terminal event and budget.

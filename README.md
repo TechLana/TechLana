@@ -8,7 +8,7 @@ Governed Tab is the layer between the agent and the wallet:
 
 1. **Listing check:** the raw listing is scanned for hidden instructions before the agent reads it.
 2. **Mandate check:** every purchase is checked against the shopper's rules: max price per item, total budget, allowed marketplaces.
-3. **Escrow:** the price is locked in USDC on Solana, released to the seller only when the item is delivered, and refunded in full if it never ships or someone else got there first.
+3. **Escrow:** the demo simulates a lock, release after simulated delivery, or refund after confirmed cancellation. Funded Solana use is blocked pending the payment integration.
 
 ```
 Agent watches RetroRack feed ── new listing matches brand + size
@@ -46,21 +46,15 @@ Agreed by the team. Details and event formats are in [agent/README.md](agent/REA
 | Payments | 8002 | `POST /tab/settle` | `{ tab_id, actual_amount }` | `{ settle_tx, refund_tx }` |
 | Dashboard | 3000 | | | |
 
-- **Amounts are decimal USDC** (`1.5` means one and a half USDC). The payments service converts to base units (× 1,000,000) internally, exactly once.
-- **Transaction fields** are Solana devnet signatures, which the dashboard turns into explorer links.
+- **Amounts are decimal USDC** on the API (`1.5` means one and a half USDC); orchestrator balances are integer micro-USDC.
+- **Transaction fields** in simulated mode are mock IDs, not explorer links. The dashboard can read `payment_mode` on `/health` and `/status`.
 - **Escrow** reuses the tab calls unchanged: open locks the price (item + shipping); settle with `actual_amount = ceiling` releases to the seller, `actual_amount = 0` refunds the buyer.
 - **Proposal** keeps its original fields (`provider` = marketplace; `unit_price_usdc` = `ceiling_usdc` = item + shipping; `estimated_units` = 1) and adds `item, brand, size, seller, item_price_usdc, shipping_usdc`. **Mandate** adds `budget_usdc` and `remaining_budget_usdc`. Verification can ignore fields it doesn't use.
 - **For the demo**, all services run on one machine at `localhost` on the ports above.
 
-### Devnet setup
+### Funded-mode gate
 
-| | Value |
-|---|---|
-| Network | Solana devnet (`https://api.devnet.solana.com`) |
-| USDC mint | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` (Circle devnet USDC, 6 decimals) |
-| Payer wallet | `68pzub9tXVLgX8faLQTh6JGWx7q2yhoC26MFaTU9vhFL` (funded with SOL + USDC) |
-
-The payer's keypair file is shared privately, never through the repo or chat.
+The payment service must provide documented definitive-rejection semantics, idempotent open/settle using client-supplied operation IDs, and lookup by that ID even when an open never returned a tab ID. The orchestrator needs durable reservations/reconciliation before restart or multi-worker operation. Release also requires verified order, seller-to-wallet binding, trusted delivery/cancellation proof, and confirmation of the exact mint, recipient and six-decimal amounts. A listening port, transaction-looking string or simulated delivery status does not satisfy these requirements. Keep all credentials and keypair files outside Git.
 
 ## Demo script
 
@@ -69,8 +63,8 @@ See [DEMO.md](DEMO.md).
 ## Priorities if time runs short
 
 1. A malicious listing is blocked and the hidden text is visible.
-2. A clean listing is bought: escrow locked, delivered, released.
-3. A failed delivery is refunded.
+2. A failed delivery is refunded, restoring the full budget.
+3. A clean listing is bought: escrow locked, simulated delivery, released.
 4. Everything else.
 
 ## Running the demo
@@ -78,10 +72,10 @@ See [DEMO.md](DEMO.md).
 One command starts everything on one machine:
 
 ```bash
-./run_demo.sh
+./run_demo.sh simulated
 ```
 
-It looks for these folders and starts each one that exists. Anything missing is replaced by the orchestrator's built-in mocks, so the demo always runs.
+Simulated mode requires the real deterministic verifier and uses only built-in mock payments. The launcher probes verification health and `/verify`, orchestrator wiring, marketplace and mock-payment health. It exits rather than substituting mock verification. `./run_demo.sh funded` probes a prestarted real payment service at `TAB_BASE_URL` (default port 8002) without opening or settling anything; it **exits without starting a purchasing agent** until the funded-mode gate above is met. There is no automatic fallback.
 
 | Folder | Port | Owner |
 |---|---|---|
@@ -90,18 +84,7 @@ It looks for these folders and starts each one that exists. Anything missing is 
 | `dashboard/` | 3000 | frontend |
 | `agent/` | 8000 | orchestrator (always started) |
 
-**To plug your service in**, add an executable `start.sh` to your folder that starts your service on the port in `$PORT`, in the foreground. Examples:
-
-```bash
-#!/usr/bin/env bash
-exec uvicorn main:app --host 0.0.0.0 --port "$PORT"      # Python
-```
-```bash
-#!/usr/bin/env bash
-npm install --silent && exec npm run dev -- --port "$PORT"  # Node / Vite / Next
-```
-
-Then `chmod +x start.sh` and push. Logs go to `logs/<folder>.log`. At startup the launcher prints which services are real and which are mocked.
+Python services bind loopback by default. For an isolated team LAN, explicitly set `ORCH_HOST=0.0.0.0`, `SELF_URL` to the RetroRack origin, and `CORS_ORIGINS` to the exact dashboard origin; see [agent/.env.example](agent/.env.example). Do not expose this prototype publicly: CORS is not authentication and purchase controls are unauthenticated. Optional `dashboard/start.sh` still launches on port 3000 when present. Logs are under `logs/`.
 
 ## Getting started
 

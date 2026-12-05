@@ -1,105 +1,90 @@
 #!/usr/bin/env bash
-# Start the whole Governed Tab stack on this machine.
-#
-#   ./run_demo.sh
-#
-# Each teammate's folder needs an executable start.sh that launches their
-# service on the port in $PORT (see README "Running the demo"). Folders that
-# aren't there yet are skipped, and the orchestrator uses its built-in mocks
-# in their place. Ctrl-C stops everything.
-
-set -u
+# ./run_demo.sh [simulated|funded]
+set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(pwd)
 LOGS="$ROOT/logs"
-mkdir -p "$LOGS"
-
+MODE=${1:-${PAYMENT_MODE:-simulated}}
 ORCH_PORT=${ORCH_PORT:-8000}
+ORCH_HOST=${ORCH_HOST:-127.0.0.1}
+VERIFY_PORT=${VERIFY_PORT:-8001}
+ORCH_PROBE="http://127.0.0.1:$ORCH_PORT"
+export VERIFY_URL="http://127.0.0.1:$VERIFY_PORT/verify"
+export SEMANTIC_SCAN_ENABLED=false
+export PAYMENT_MODE="$MODE"
+export SELF_URL=${SELF_URL:-http://localhost:$ORCH_PORT}
 PIDS=()
 
+case "$MODE" in
+  simulated) export TAB_BASE_URL="$ORCH_PROBE/mock";;
+  funded) export TAB_BASE_URL=${TAB_BASE_URL:-http://127.0.0.1:8002};;
+  *) echo "Usage: ./run_demo.sh [simulated|funded]" >&2; exit 2;;
+esac
+
+mkdir -p "$LOGS"
 cleanup() {
-  echo
-  echo "Stopping..."
-  for pid in "${PIDS[@]:-}"; do
-    [ -n "$pid" ] && kill "$pid" 2>/dev/null
-  done
-  wait 2>/dev/null
+  if (( ${#PIDS[@]} )); then
+    kill "${PIDS[@]}" 2>/dev/null || true
+    wait 2>/dev/null || true
+  fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-port_busy() { lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+if [[ ! -x agent/.venv/bin/uvicorn ]]; then
+  python3 -m venv agent/.venv
+  agent/.venv/bin/pip install -q -r agent/requirements.txt
+fi
 
-wait_for_port() {  # name port seconds
-  for _ in $(seq "$3"); do
-    port_busy "$2" && return 0
+ready() {
+  local pid=$1
+  shift
+  for _ in $(seq 1 60); do
+    if agent/.venv/bin/python agent/readiness.py "$@" >"$LOGS/$1-readiness.log" 2>&1; then
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
+  cat "$LOGS/$1-readiness.log" >&2
   return 1
 }
 
-# start_service <folder> <port>  -> sets STARTED=1 if it came up
-start_service() {
-  local dir=$1 port=$2
-  STARTED=0
-  if [ ! -x "$ROOT/$dir/start.sh" ]; then
-    echo "  $dir: no $dir/start.sh yet, skipping"
-    return
+if ! agent/.venv/bin/python agent/readiness.py verification "$VERIFY_URL" >"$LOGS/verification-readiness.log" 2>&1; then
+  if [[ ! -x verification/start.sh ]]; then
+    echo "Real verification is mandatory; verification/start.sh is missing." >&2
+    exit 1
   fi
-  if port_busy "$port"; then
-    echo "  $dir: port $port already in use, assuming it's running"
-    STARTED=1
-    return
-  fi
-  (cd "$ROOT/$dir" && PORT=$port exec ./start.sh) >"$LOGS/$dir.log" 2>&1 &
-  PIDS+=($!)
-  if wait_for_port "$dir" "$port" 60; then
-    echo "  $dir: up on http://localhost:$port  (log: logs/$dir.log)"
-    STARTED=1
+  (cd verification && PORT=$VERIFY_PORT exec ./start.sh) >"$LOGS/verification.log" 2>&1 &
+  PIDS+=("$!")
+  ready "$!" verification "$VERIFY_URL" || { echo "Real verification did not become ready." >&2; exit 1; }
+fi
+echo "Real deterministic verification ready: $VERIFY_URL"
+
+if [[ "$MODE" == funded ]]; then
+  if ! agent/.venv/bin/python agent/readiness.py funded "$TAB_BASE_URL"; then
+    echo "Funded mode stopped: real payment service unavailable or unhealthy; no mock fallback." >&2
   else
-    echo "  $dir: did NOT come up on port $port within 60s, see logs/$dir.log"
+    echo "Funded mode stopped: payment reconciliation and settlement guarantees are not implemented." >&2
   fi
-}
-
-echo "Starting services:"
-
-start_service verification 8001
-[ "$STARTED" = 1 ] && export VERIFY_URL=http://localhost:8001/verify
-
-start_service payments 8002
-[ "$STARTED" = 1 ] && export TAB_BASE_URL=http://localhost:8002
-
-start_service dashboard 3000
-
-# Orchestrator
-if port_busy "$ORCH_PORT"; then
-  echo "  orchestrator: port $ORCH_PORT is already in use. Stop the other server or set ORCH_PORT."
   exit 1
 fi
-if [ ! -x "$ROOT/agent/.venv/bin/uvicorn" ]; then
-  echo "  orchestrator: setting up agent/.venv (first run only)..."
-  python3 -m venv "$ROOT/agent/.venv" && "$ROOT/agent/.venv/bin/pip" install -q -r "$ROOT/agent/requirements.txt" || exit 1
-fi
+
 ENV_ARGS=()
-[ -f "$ROOT/agent/.env" ] && ENV_ARGS=(--env-file .env)   # e.g. ANTHROPIC_API_KEY
-(cd "$ROOT/agent" && PORT=$ORCH_PORT exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$ORCH_PORT" ${ENV_ARGS[@]+"${ENV_ARGS[@]}"}) \
+[[ ! -f agent/.env ]] || ENV_ARGS=(--env-file .env)
+(cd agent && PORT=$ORCH_PORT exec .venv/bin/uvicorn app.main:app --host "$ORCH_HOST" --port "$ORCH_PORT" "${ENV_ARGS[@]}") \
   >"$LOGS/orchestrator.log" 2>&1 &
-PIDS+=($!)
-if ! wait_for_port orchestrator "$ORCH_PORT" 30; then
-  echo "  orchestrator: did NOT come up, see logs/orchestrator.log"
-  exit 1
-fi
-echo "  orchestrator: up on http://localhost:$ORCH_PORT  (log: logs/orchestrator.log)"
+ORCH_PID=$!
+PIDS+=("$ORCH_PID")
+ready "$ORCH_PID" orchestrator "$ORCH_PROBE" "$VERIFY_URL" "$TAB_BASE_URL" "$MODE" ||
+  { echo "Orchestrator did not become ready; see logs/orchestrator.log." >&2; exit 1; }
+echo "Orchestrator: $SELF_URL (payment mode: simulated; $TAB_BASE_URL)"
 
-echo
-echo "Wiring:"
-curl -s "http://localhost:$ORCH_PORT/health" | python3 -c '
-import json, sys
-h = json.load(sys.stdin)
-for name, key in (("verification", "verify_url"), ("payments", "tab_base_url")):
-    url = h[key]
-    print(f"  {name:<13} -> {url}" + ("   (MOCK)" if "/mock" in url else ""))
-'
-echo
-echo "Marketplace: http://localhost:$ORCH_PORT/market/   (drop a listing: curl -X POST localhost:$ORCH_PORT/market/drop -H 'content-type: application/json' -d '{\"kind\":\"clean\"}')"
-echo "Running. Ctrl-C to stop everything."
-wait
+if [[ -x dashboard/start.sh ]]; then
+  (cd dashboard && PORT=3000 exec ./start.sh) >"$LOGS/dashboard.log" 2>&1 &
+  PIDS+=("$!")
+  echo "Optional dashboard launch requested on port 3000 (not a readiness guarantee)."
+fi
+echo "Marketplace: $SELF_URL/market/"
+wait "$ORCH_PID"
