@@ -7,6 +7,7 @@ Hackathon project.
 - [@fannivvv](https://github.com/fannivvv)
 - [@Amogh-codes](https://github.com/Amogh-codes)
 - [@ABHINAVJAYARAJ](https://github.com/ABHINAVJAYARAJ)
+- [@gabriellelei-24](https://github.com/gabriellelei-24)
 
 ## Getting started
 
