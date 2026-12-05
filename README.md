@@ -89,7 +89,7 @@ It looks for these folders and starts each one that exists. Anything missing is 
 |---|---|---|
 | `verification/` | 8001 | verification |
 | `payments/` | 8002 | payments; falls back to `payments_backup/` (custodial devnet escrow) if missing |
-| `dashboard/` | 3000 | frontend |
+| `dashboard/` | 3000 | static landing + live dashboard; also served by the orchestrator at `/dashboard/` |
 | `agent/` | 8000 | orchestrator (always started) |
 
 **To plug your service in**, add an executable `start.sh` to your folder that starts your service on the port in `$PORT`, in the foreground. Examples:

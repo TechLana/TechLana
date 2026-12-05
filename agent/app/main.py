@@ -12,10 +12,15 @@ GET  /status                                           mandate, wants and budget
 
 import json
 import logging
+import time
+from pathlib import Path
+
+import httpx
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import config, market, mocks
 from .models import RunRequest, WatchRequest
@@ -28,6 +33,15 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 app.include_router(mocks.router)
 app.include_router(market.router)
 
+# Serve the dashboard from the same origin too (no CORS / network-policy surprises on demo day).
+_DASHBOARD = Path(__file__).resolve().parent.parent.parent / "dashboard"
+if _DASHBOARD.is_dir():
+    app.mount("/dashboard", StaticFiles(directory=_DASHBOARD, html=True), name="dashboard")
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return RedirectResponse("/dashboard/")
+
 
 @app.get("/health")
 def health():
@@ -35,10 +49,41 @@ def health():
             "mandate": config.MANDATE}
 
 
+_wallet_cache: dict = {"at": 0.0, "data": None}
+
+
+async def _wallet() -> dict | None:
+    """Best effort: payer wallet and balances, if the payments service exposes /health with them."""
+    if time.time() - _wallet_cache["at"] < 15:
+        return _wallet_cache["data"]
+    data = None
+    try:
+        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+            h = (await client.get(f"{config.TAB_BASE_URL}/health")).json()
+        if isinstance(h.get("wallets"), dict):
+            data = {"network": h.get("network"), "wallets": h["wallets"], "usdc_balances": h.get("usdc_balances", {})}
+    except (httpx.HTTPError, ValueError):
+        pass
+    _wallet_cache.update(at=time.time(), data=data)
+    return data
+
+
 @app.get("/status")
-def status():
+async def status():
     return {"mandate": mandate_now(), "wanted": config.WANTED, "budget": BUDGET.snapshot(),
-            "feed_url": f"{config.SELF_URL}/market/"}
+            "feed_url": f"{config.SELF_URL}/market/", "payments_mock": "/mock" in config.TAB_BASE_URL,
+            "verification_mock": "/mock" in config.VERIFY_URL, "wallet": await _wallet()}
+
+
+@app.get("/runs")
+def list_runs(limit: int = 50):
+    """Most recent purchase runs first, so the dashboard can restore history after a reload."""
+    return [r.summary() for r in list(RUNS.values())[-limit:][::-1]]
+
+
+@app.get("/watches")
+def list_watches():
+    return [{k: v for k, v in w.summary().items() if k != "events"} for w in list(WATCHES.values())[::-1]]
 
 
 def _check_url(url: str) -> None:

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VinTab · Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="logo" href="./"><span class="logo-mark">V</span>VinTab</a>
+    <div class="topbar-right">
+      <span id="modeBadges"></span>
+      <span class="pill pill-green"><span class="dot"></span> Solana devnet</span>
+      <span class="wallet" id="wallet">wallet · – USDC</span>
+    </div>
+  </header>
+
+  <nav class="side">
+    <a class="active" href="#">Runs</a>
+    <a href="#mandate">Mandate</a>
+    <a id="marketLink" href="#" target="_blank" rel="noopener">RetroRack feed ↗</a>
+    <a href="#recent">Escrows &amp; payments</a>
+    <a href="#settings" id="settingsLink">Settings</a>
+  </nav>
+
+  <main class="main">
+    <h1>Runs</h1>
+    <p class="sub">Every listing is checked and every purchase approved before money moves.</p>
+    <div id="banner"></div>
+
+    <div class="grid2">
+      <section class="card" id="mandate">
+        <h2>Current mandate <span class="pill pill-grey">read-only</span></h2>
+        <div class="stats">
+          <div class="stat"><div class="k">Per-item limit</div><div class="v" id="limit">–</div></div>
+          <div class="stat"><div class="k">Budget left</div><div class="v" id="budgetLeft">–</div>
+            <div class="bar" style="margin-top:6px"><i id="budgetBar" style="width:0%"></i></div></div>
+          <div class="stat"><div class="k">Allowed marketplaces</div><div class="v small" id="markets">–</div></div>
+          <div class="stat"><div class="k">Hunting for</div><div class="wants" id="wants"></div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Agent <span id="watchState" class="pill pill-grey">idle</span></h2>
+        <div class="row">
+          <button class="btn btn-primary" id="watchBtn">Watch RetroRack →</button>
+          <button class="btn btn-ghost" id="stopBtn" disabled>Stop</button>
+        </div>
+        <div class="hint">The agent buys the first new listing that matches, then stops.</div>
+        <div class="row" style="margin-top:16px">
+          <input class="input" id="urlInput" placeholder="…/market/listing/7" aria-label="Listing URL">
+          <button class="btn btn-dark" id="runBtn">Buy listing →</button>
+        </div>
+        <div class="quick" id="drops">Drop a listing:</div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-bottom:16px">
+      <h2>Live status <span class="meta mono" id="liveTitle" style="font-weight:400;font-size:13px;color:var(--muted)"></span></h2>
+      <div class="stepper" id="stepper"></div>
+      <div class="status-line" id="statusLine">Start watching, then drop a listing.</div>
+    </section>
+
+    <div class="grid2">
+      <section class="card runcard" id="blockedCard"><div class="empty">No blocked purchases yet.</div></section>
+      <section class="card runcard" id="buyCard"><div class="empty">No purchases yet.</div></section>
+    </div>
+
+    <section class="card" id="recent" style="margin-bottom:16px">
+      <h2>Recent runs</h2>
+      <table>
+        <thead><tr><th>Time</th><th>Item</th><th>Status</th><th class="num">Locked</th><th class="num">Paid</th><th>Explorer</th></tr></thead>
+        <tbody id="runsBody"><tr><td colspan="6" class="empty">Nothing yet.</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card" style="margin-bottom:16px">
+      <h2>Agent feed</h2>
+      <div class="feed" id="feed"><div class="empty">Not watching yet.</div></div>
+    </section>
+
+    <section class="card" id="settings">
+      <h2>Settings</h2>
+      <div class="row">
+        <input class="input" id="apiInput" aria-label="Orchestrator URL">
+        <button class="btn btn-ghost" id="apiSave">Save &amp; reload</button>
+      </div>
+      <div class="hint">Orchestrator address. Use your tunnel URL when this page is hosted on Vercel.</div>
+    </section>
+  </main>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
