@@ -128,8 +128,34 @@ async def decide(body) -> VerifyResponse:
     )
 
 
+MAX_JSON_DEPTH = 64  # real requests nest only a few levels deep
+
+
+def _check_depth(raw: bytes | bytearray) -> None:
+    """Reject deeply nested JSON before parsing; the stdlib limit depends on the Python build."""
+    depth = 0
+    in_string = escaped = False
+    for b in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif b == 0x5C:  # backslash
+                escaped = True
+            elif b == 0x22:  # quote
+                in_string = False
+        elif b == 0x22:
+            in_string = True
+        elif b in (0x5B, 0x7B):  # [ {
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError("JSON nested too deeply")
+        elif b in (0x5D, 0x7D):  # ] }
+            depth -= 1
+
+
 def parse_json(raw: bytes | bytearray):
-    """Strict JSON parse: rejects NaN/Infinity literals and duplicate keys."""
+    """Strict JSON parse: rejects excessive nesting, NaN/Infinity literals and duplicate keys."""
+    _check_depth(raw)
     def no_constants(name):
         raise ValueError(f"invalid number {name}")
 

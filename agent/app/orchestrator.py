@@ -391,7 +391,7 @@ async def _watch(w: EventStream) -> None:
                 seen = {l["id"] for l in listings}
                 await w.emit("watching", f"Watching {feed_url} ({len(listings)} listings already up)",
                              wanted=config.WANTED, mandate=mandate_now())
-            for l in listings:
+            for l in reversed(listings):  # feed is newest-first; handle drops in the order they appeared
                 if l["id"] in seen or l["sold"]:
                     continue
                 if not matches(l):
