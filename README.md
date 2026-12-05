@@ -49,7 +49,7 @@ Agreed by the team. Details and event formats are in [agent/README.md](agent/REA
 - **Amounts are decimal USDC** (`1.5` means one and a half USDC). The payments service converts to base units (× 1,000,000) internally, exactly once.
 - **Transaction fields** are Solana devnet signatures, which the dashboard turns into explorer links.
 - **Escrow** reuses the tab calls unchanged: open locks the price (item + shipping); settle with `actual_amount = ceiling` releases to the seller, `actual_amount = 0` refunds the buyer.
-- **Proposal** keeps its original fields (`provider` = marketplace, `ceiling_usdc` = price + shipping) and adds `item, brand, size, seller, shipping_usdc`. **Mandate** adds `budget_usdc` and `remaining_budget_usdc`. Verification can ignore fields it doesn't use.
+- **Proposal** keeps its original fields (`provider` = marketplace; `unit_price_usdc` = `ceiling_usdc` = item + shipping; `estimated_units` = 1) and adds `item, brand, size, seller, item_price_usdc, shipping_usdc`. **Mandate** adds `budget_usdc` and `remaining_budget_usdc`. Verification can ignore fields it doesn't use.
 - **For the demo**, all services run on one machine at `localhost` on the ports above.
 
 ### Devnet setup

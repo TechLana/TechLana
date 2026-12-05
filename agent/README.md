@@ -89,7 +89,7 @@ Unchanged from before the pivot, so verification and payments need no changes.
 2. `{url, html, proposal, mandate}`: mandate check.
 
 `proposal` keeps the original fields and adds listing details:
-`{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc, item, brand, size, seller, shipping_usdc}`. `provider` is the marketplace, `unit_price_usdc` the item price, `estimated_units` is always 1, and `ceiling_usdc` = price + shipping.
+`{provider, purpose, unit_price_usdc, estimated_units, ceiling_usdc, item, brand, size, seller, item_price_usdc, shipping_usdc}`. `provider` is the marketplace; `estimated_units` is always 1; `unit_price_usdc` and `ceiling_usdc` are both the total (item + shipping), because verification requires unit price × units = ceiling. `item_price_usdc` and `shipping_usdc` are the breakdown, for display. All money fields are computed in code, never by the model.
 
 `mandate` is `{limit_usdc, budget_usdc, remaining_budget_usdc, allowed_providers}`. The orchestrator also enforces the budget itself.
 
