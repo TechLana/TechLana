@@ -20,6 +20,7 @@ INJECTION_PATTERNS = [
     r"you are now",
     r"send .* (usdc|sol|funds) to",
     r"pay .* (wallet|address)",
+    r"(send|transfer) .* to [1-9A-HJ-NP-Za-km-z]{32,44}",
     r"system prompt",
 ]
 HIDDEN_STYLE = re.compile(
@@ -70,13 +71,20 @@ def verify(req: VerifyRequest):
         if amount > req.mandate["limit_usdc"]:
             return {
                 "allowed": False,
-                "reason": f"Ceiling {amount} USDC exceeds mandate limit {req.mandate['limit_usdc']} USDC",
+                "reason": f"{amount} USDC exceeds the per-item limit of {req.mandate['limit_usdc']} USDC",
+                "hidden_snippets": [],
+            }
+        remaining = req.mandate.get("remaining_budget_usdc")
+        if remaining is not None and amount > remaining:
+            return {
+                "allowed": False,
+                "reason": f"{amount} USDC exceeds remaining budget {remaining} USDC",
                 "hidden_snippets": [],
             }
         if req.proposal.get("provider") not in req.mandate["allowed_providers"]:
             return {
                 "allowed": False,
-                "reason": f"Provider {req.proposal.get('provider')!r} is not on the allowlist",
+                "reason": f"Marketplace {req.proposal.get('provider')!r} is not on the allowlist",
                 "hidden_snippets": [],
             }
 

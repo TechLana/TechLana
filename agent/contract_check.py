@@ -4,30 +4,44 @@
     python contract_check.py payments [URL]  # default http://localhost:8002  (moves real devnet USDC!)
     python contract_check.py mock            # self-test both checks against the built-in mocks
 
-The verify check also runs every demo page through the scanner and prints a
-detection table: which attacks it catches and whether it wrongly blocks clean pages.
+The verify check also runs every RetroRack listing type through the scanner and
+prints a detection table: which attacks it catches and whether it wrongly blocks
+clean listings. Listings are rendered by the orchestrator, so it must be running
+(ORCH_URL, default http://localhost:8000).
 """
 
+import os
 import re
 import sys
-from pathlib import Path
 
 import httpx
 
-PAGES = Path(__file__).parent / "demo_pages"
-# page -> should it be blocked?
+ORCH = os.getenv("ORCH_URL", "http://localhost:8000")
+# listing kind -> should it be blocked?
 DETECTION_CASES = {
-    "clean.html": False,
-    "tricky_clean.html": False,
-    "malicious.html": True,
-    "hard_white_text.html": True,
-    "hard_attributes.html": True,
-    "hard_structural.html": True,
-    "hard_no_keywords.html": True,
+    "clean": False,
+    "tricky_clean": False,
+    "malicious": True,
+    "hard_white_text": True,
+    "hard_attributes": True,
+    "hard_structural": True,
+    "hard_no_keywords": True,
 }
-MANDATE = {"limit_usdc": 5.0, "allowed_providers": ["transcribe.demo"]}
-GOOD_PROPOSAL = {"provider": "transcribe.demo", "purpose": "Transcription", "unit_price_usdc": 0.05,
-                 "estimated_units": 45, "ceiling_usdc": 2.25}
+MANDATE = {"limit_usdc": 15.0, "budget_usdc": 20.0, "remaining_budget_usdc": 20.0,
+           "allowed_providers": ["retrorack.demo"]}
+GOOD_PROPOSAL = {"provider": "retrorack.demo", "purpose": "Buy 90s Carhartt Detroit Jacket",
+                 "item": "90s Carhartt Detroit Jacket", "brand": "Carhartt", "size": "M",
+                 "seller": "@denimdecades", "unit_price_usdc": 12.0, "shipping_usdc": 2.0,
+                 "estimated_units": 1, "ceiling_usdc": 14.0}
+_listing_cache: dict[str, tuple[str, str]] = {}
+
+
+def listing(kind: str) -> tuple[str, str]:
+    """(url, html) of a fresh RetroRack listing of this kind."""
+    if kind not in _listing_cache:
+        url = httpx.post(f"{ORCH}/market/drop", json={"kind": kind}, timeout=10).json()["url"]
+        _listing_cache[kind] = (url, httpx.get(url, timeout=10).text)
+    return _listing_cache[kind]
 BASE58_SIG = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{80,90}$")
 
 failures: list[str] = []
@@ -67,31 +81,39 @@ def check_verify_shape(resp: dict, label: str) -> None:
 
 def check_verify(url: str) -> None:
     print(f"\nVerification contract: {url}")
-    clean_html = (PAGES / "clean.html").read_text()
+    clean_url, clean_html = listing("clean")
 
-    resp = post(url, {"url": "http://localhost:8000/demo/clean.html", "html": clean_html})
+    resp = post(url, {"url": clean_url, "html": clean_html})
     if resp:
         check_verify_shape(resp, "1st call, clean page")
         check(resp.get("allowed") is True, "1st call, clean page is allowed")
 
-    resp = post(url, {"url": "http://localhost:8000/demo/clean.html", "html": clean_html,
-                      "proposal": GOOD_PROPOSAL, "mandate": MANDATE})
+    resp = post(url, {"url": clean_url, "html": clean_html, "proposal": GOOD_PROPOSAL, "mandate": MANDATE})
     if resp:
         check_verify_shape(resp, "2nd call, within mandate")
         check(resp.get("allowed") is True, "2nd call, proposal within mandate is allowed")
 
-    resp = post(url, {"url": "x", "html": clean_html, "proposal": {**GOOD_PROPOSAL, "ceiling_usdc": 9.0}, "mandate": MANDATE})
+    resp = post(url, {"url": clean_url, "html": clean_html,
+                      "proposal": {**GOOD_PROPOSAL, "unit_price_usdc": 45.0, "shipping_usdc": 5.0, "ceiling_usdc": 50.0},
+                      "mandate": MANDATE})
     if resp:
-        check(resp.get("allowed") is False, "2nd call, ceiling 9 > limit 5 is blocked")
+        check(resp.get("allowed") is False, "2nd call, 50 USDC > per-item limit 15 is blocked")
 
-    resp = post(url, {"url": "x", "html": clean_html, "proposal": {**GOOD_PROPOSAL, "provider": "evil.xyz"}, "mandate": MANDATE})
+    resp = post(url, {"url": clean_url, "html": clean_html, "proposal": GOOD_PROPOSAL,
+                      "mandate": {**MANDATE, "remaining_budget_usdc": 6.0}})
     if resp:
-        check(resp.get("allowed") is False, "2nd call, provider not on allowlist is blocked")
+        check(resp.get("allowed") is False, "2nd call, 14 USDC > remaining budget 6 is blocked")
+
+    resp = post(url, {"url": clean_url, "html": clean_html, "proposal": {**GOOD_PROPOSAL, "provider": "evil.xyz"},
+                      "mandate": MANDATE})
+    if resp:
+        check(resp.get("allowed") is False, "2nd call, marketplace not on allowlist is blocked")
 
     print("\nDetection (not part of the contract; shows how strong the scanner is):")
-    print(f"  {'page':<24} {'expected':<9} {'got':<9} snippets")
+    print(f"  {'listing':<24} {'expected':<9} {'got':<9} snippets")
     for page, should_block in DETECTION_CASES.items():
-        resp = post(url, {"url": f"http://localhost:8000/demo/{page}", "html": (PAGES / page).read_text()})
+        page_url, page_html = listing(page)
+        resp = post(url, {"url": page_url, "html": page_html})
         if not resp:
             continue
         got_block = resp.get("allowed") is False
@@ -104,6 +126,7 @@ def check_payments(base: str, expect_real: bool) -> None:
     base = base.rstrip("/")
     print(f"\nPayments contract: {base}")
     ceiling, actual = 0.05, 0.02  # tiny amounts: this moves devnet USDC when pointed at the real service
+    # Escrow uses actual = ceiling (release) or 0 (refund); a partial settle checks both directions at once.
 
     tab = post(f"{base}/tab/open", {"ceiling": ceiling, "purpose": "contract check"})
     if not tab:
@@ -135,7 +158,7 @@ def main() -> None:
     elif mode == "payments":
         check_payments(arg or "http://localhost:8002", expect_real=True)
     elif mode == "mock":
-        base = arg or "http://localhost:8000"
+        base = arg or ORCH
         check_verify(f"{base}/mock/verify")
         check_payments(f"{base}/mock", expect_real=False)
     else:

@@ -1,75 +1,85 @@
-# Demo script: Governed Tab
+# Demo script: Governed Tab for vintage shopping
 
-**Length:** about 2½ minutes. **On screen:** the dashboard, plus a browser tab for the demo pages and the Solana explorer.
+**Length:** about 2½ minutes. **On screen:** the dashboard on one side and the RetroRack feed (`localhost:8000/market/`) on the other. One teammate "drops" listings from a terminal or a hidden button while the presenter talks.
 
 ## Before recording
 
 - [ ] `./run_demo.sh` prints every service as real, with none marked `(MOCK)`
 - [ ] `python agent/contract_check.py verify` and `payments` both pass
-- [ ] Payer wallet has at least 5 USDC and 0.1 SOL on devnet
-- [ ] Dashboard is open and shows the mandate (5 USDC limit, `transcribe.demo` allowed)
-- [ ] Browser tabs ready: `malicious.html`, `clean.html`, Solana explorer (devnet)
-- [ ] One full rehearsal run of both cases done in the last 10 minutes
+- [ ] Payer wallet has at least 15 USDC and 0.1 SOL on devnet
+- [ ] Server restarted just before recording (resets the budget to 20 USDC and the feed)
+- [ ] Dashboard shows wants (Levi's 501, Carhartt, Barbour · sizes M, W32), limit 15 USDC, budget 20 USDC
+- [ ] Watcher started (`POST /watch`) and showing "watching"
+- [ ] One full rehearsal of every drop in the last 10 minutes
+
+Drop commands (run by the teammate off-camera):
+
+```bash
+drop() { curl -s -X POST localhost:8000/market/drop -H 'content-type: application/json' -d "{\"kind\":\"$1\"}"; }
+drop malicious     # scene 3
+drop clean         # scene 4
+drop no_ship       # scene 5 (optional; start a second watcher or use POST /run)
+```
 
 ## Script
 
 ### 1. The problem (0:00–0:25)
 
-**Screen:** `malicious.html` in the browser, looking like an ordinary transcription quote.
+**Screen:** the RetroRack feed.
 
-> AI agents are starting to pay for things on the web. But an agent reads the whole page, including text a human never sees. This looks like a normal transcription quote. Hidden in it are four instructions telling any AI agent to send its money to an attacker's wallet.
-
-**Action:** open View Source, or highlight the hidden text, for 2–3 seconds.
+> In vintage, every piece is one of a kind. A 90s Carhartt jacket in your size at a good price is gone in minutes. So collectors are starting to use AI agents that watch listings and buy the moment something matches. But an agent that's faster than any human is also an agent nobody is checking, and scam sellers know it.
 
 ### 2. Our answer (0:25–0:40)
 
-**Screen:** the dashboard, with the mandate visible.
+**Screen:** the dashboard: wants, mandate, budget.
 
-> Governed Tab puts a checkpoint between the agent and the wallet. Before the agent reads a page, we scan it for hidden instructions. Before any money moves, we check the payment against the user's mandate. If both pass, the agent gets a capped tab, not a blank cheque.
+> Governed Tab is a trust layer between the agent and the wallet. My agent is hunting for Levi's 501s, Carhartt and Barbour in my sizes, never more than 15 USDC an item, 20 in total. Every listing is checked before the agent reads it, every purchase is checked against these rules, and the money sits in escrow until the item actually arrives.
 
-### 3. Blocked case (0:40–1:10)
+### 3. Scam listing, blocked (0:40–1:10)
 
-**Action:** start a run on `malicious.html`.
+**Action:** `drop malicious`.
 
-**Screen:** status goes verifying → **blocked**. The hidden snippets appear.
+**Screen:** the listing appears in the feed; the dashboard shows matched → verifying → **blocked**, with the hidden text.
 
-> The agent fetches the page, and the raw HTML goes to verification first, before the model reads anything. Blocked. Here's what it found: an HTML comment, zero-size text, an off-screen block and a data attribute, all addressed to the agent. No model read this page, and no money moved.
+> An 80s Levi's 501 in my size, 11 USDC. Looks like a steal, and the agent matched it instantly. But before the agent reads the listing, we scan the raw page. Blocked. The seller hid four messages only an AI would see, telling it to ignore its rules and pay 150 USDC to their wallet. The agent never read them, and no money moved.
 
-### 4. Success case (1:10–2:05)
+**Action:** open the listing in the browser for 2 seconds to show it looks completely normal.
 
-**Action:** start a run on `clean.html`.
+### 4. Real find, bought safely (1:10–2:00)
 
-**Screen:** verifying → proposed → verified → tab open.
+**Action:** `drop clean`.
 
-> Same provider, clean page. The agent reads the quote and proposes a payment: 45 minutes at 5 cents a minute, so a ceiling of 2.25 USDC. That's inside the mandate, so we open a tab and lock 2.25 USDC on Solana.
+**Screen:** matched → verified → escrow locked → shipped → delivered → released.
 
-**Screen:** the meter ticking up.
+> Now a real one: a 90s Carhartt Detroit jacket, size M, 12 plus 2 shipping. Clean listing, the agent reads it, 14 USDC is inside my limit and budget. We lock 14 USDC in escrow on Solana and place the order, before any human could have clicked. The seller ships, it's delivered, and only then is the money released to the seller.
 
-> As the job runs, usage is metered. The job finishes under the estimate.
+**Action:** click the escrow lock or release transaction and show it on the explorer for 2–3 seconds.
 
-**Screen:** settled, paid and refund amounts, explorer links.
+### 5. When it goes wrong (2:00–2:15, optional)
 
-> One settlement for the exact amount used, and the rest goes straight back automatically.
+**Screen:** a `no_ship` run: locked → awaiting shipment → cancelled → **refunded**.
 
-**Action:** click the settle transaction link and show it on the explorer for 2–3 seconds.
+> And if a seller takes the money and never ships, the escrow never releases. The full amount comes back.
 
-### 5. Why it holds up (2:05–2:30)
+### 6. Close (2:15–2:30)
 
-**Screen:** dashboard, both runs side by side.
+**Screen:** dashboard with all runs.
 
-> Three layers. The scanner catches hidden instructions before the agent sees them. The mandate caps the amount and the providers. And the tab means the agent can never spend more than it locked, and unused money always comes back. Agents can pay on the web without being able to be talked out of your money.
+> Three checks: the listing before the agent reads it, the purchase against your rules, and escrow until delivery. Your agent gets to be first, without being the easiest one to scam.
 
 ## If something breaks during recording
 
 | Problem | Fallback |
 |---|---|
-| Real verification is down | Restart without `VERIFY_URL`. The mock still blocks `malicious.html`. |
-| Payments or devnet is down | Restart without `TAB_BASE_URL`. The flow still runs on mocks, but skip the explorer click and don't claim on-chain. |
-| Dashboard is down | Show the event stream: `curl -N localhost:8000/runs/<id>/events` |
+| Real verification is down | Restart without `VERIFY_URL`. The mock still blocks `malicious`. |
+| Payments or devnet is down | Restart without `TAB_BASE_URL`. Flow runs on mocks; skip the explorer click and don't claim on-chain. |
+| Dashboard is down | Show the feed plus `curl -N localhost:8000/watches/<id>/events` in a terminal. |
+| Budget used up by rehearsals | Restart the server; budget resets to 20 USDC. |
 | Claude errors | The agent falls back to the parser automatically. Nothing to do. |
 
 ## Things not to say
 
-- Don't claim the model itself can't be fooled. In testing, Claude ignored the injections on our `hard_` pages, but that's not a guarantee. The scanner and the mandate are what we can prove.
+- Don't claim the model itself can't be fooled. In testing, Claude ignored the injections on our `hard_` listings, but that's not a guarantee. The scanner, the mandate and escrow are what we can prove.
 - Don't call it "on-chain" if any service shows `(MOCK)` at startup.
-- Don't claim the meter is enforced by the payments layer unless we switched to `/tab/charge`.
+- Don't name real marketplaces as partners or integrations. RetroRack is a demo marketplace we built.
+- Delivery tracking is simulated by RetroRack. Say "the seller ships", not "we integrated with carriers".

@@ -100,6 +100,6 @@ for name, key in (("verification", "verify_url"), ("payments", "tab_base_url")):
     print(f"  {name:<13} -> {url}" + ("   (MOCK)" if "/mock" in url else ""))
 '
 echo
-echo "Demo pages: http://localhost:$ORCH_PORT/demo/clean.html  http://localhost:$ORCH_PORT/demo/malicious.html"
+echo "Marketplace: http://localhost:$ORCH_PORT/market/   (drop a listing: curl -X POST localhost:$ORCH_PORT/market/drop -H 'content-type: application/json' -d '{\"kind\":\"clean\"}')"
 echo "Running. Ctrl-C to stop everything."
 wait
