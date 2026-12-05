@@ -5,7 +5,7 @@ A stand-in for the payments service that implements the agreed contract with **r
 | Endpoint | Does |
 |---|---|
 | `POST /tab/open {ceiling, purpose}` → `{tab_id, lock_tx}` | moves `ceiling` USDC payer → escrow |
-| `POST /tab/settle {tab_id, actual_amount}` → `{settle_tx, refund_tx}` | moves `actual_amount` escrow → seller and the rest escrow → payer. Settling twice returns the first result. |
+| `POST /tab/settle {tab_id, actual_amount}` → `{settle_tx, refund_tx}` | moves `actual_amount` escrow → seller and the rest escrow → payer. On a full refund `settle_tx` is the refund transfer. Settling twice returns the first result. |
 | `GET /tab/{tab_id}` | tab state |
 | `GET /health` | wallets and live USDC balances |
 | `POST /recycle` | **rehearsal helper:** sends everything the demo seller received back to the payer |

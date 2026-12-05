@@ -148,8 +148,10 @@ def tab_settle(req: SettleRequest):
         tab.update(status="settling", settle_tx=settle_tx)  # recorded before the refund, in case it fails
         _save(tabs)
         refund_tx = transfer(refund, ESCROW_KEYPAIR, PAYER) if refund > 0 else None
-        tab.update(status="settled", refund_tx=refund_tx, actual=str(actual), refund=str(refund),
-                   settled_at=time.time())
+        if settle_tx is None:  # full refund: the refund transfer is the settlement
+            settle_tx = refund_tx
+        tab.update(status="settled", settle_tx=settle_tx, refund_tx=refund_tx, actual=str(actual),
+                   refund=str(refund), settled_at=time.time())
         _save(tabs)
     return {"settle_tx": settle_tx, "refund_tx": refund_tx}
 
