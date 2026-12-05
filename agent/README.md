@@ -78,6 +78,7 @@ Set in `.env` or the environment (see `.env.example`):
 | `DELIVERY_TIMEOUT_SECONDS` | refund if not delivered by then | `20` |
 | `MOCK_SHIP_AFTER` / `MOCK_DELIVER_AFTER` | mock delivery timing, seconds | `2` / `5` |
 | `ANTHROPIC_API_KEY` | Claude reads listings; otherwise a parser | unset |
+| `ALLOWED_URL_PREFIXES` | `/run` and `/watch` only accept URLs starting with these (protects a publicly tunnelled server); `*` allows any | `<SELF_URL>/market/` |
 
 ## What the orchestrator sends to teammates' services
 

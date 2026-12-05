@@ -18,6 +18,10 @@ SELF_URL = os.getenv("SELF_URL", f"http://localhost:{PORT}")
 VERIFY_URL = os.getenv("VERIFY_URL", f"{SELF_URL}/mock/verify")
 TAB_BASE_URL = os.getenv("TAB_BASE_URL", f"{SELF_URL}/mock").rstrip("/")
 
+# /run and /watch only accept URLs under these prefixes, so a public tunnel can't
+# make this machine fetch arbitrary addresses. Comma-separated; "*" allows anything.
+ALLOWED_URL_PREFIXES = _list("ALLOWED_URL_PREFIXES", f"{SELF_URL}/market/")
+
 # The shopper's mandate. Prices are scaled to devnet faucet amounts (20 USDC per request).
 MANDATE = {
     "limit_usdc": float(os.getenv("MANDATE_LIMIT_USDC", "15")),        # max per item, incl. shipping

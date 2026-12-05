@@ -41,13 +41,21 @@ def status():
             "feed_url": f"{config.SELF_URL}/market/"}
 
 
+def _check_url(url: str) -> None:
+    allowed = config.ALLOWED_URL_PREFIXES
+    if "*" not in allowed and not any(url.startswith(p) for p in allowed):
+        raise HTTPException(400, f"URL not allowed; must start with one of {allowed}")
+
+
 @app.post("/run")
 async def run(req: RunRequest):
+    _check_url(req.url)
     return {"run_id": start_run(req.url).id}
 
 
 @app.post("/watch")
 async def watch(req: WatchRequest):
+    _check_url(req.feed_url)
     return {"watch_id": start_watch(req.feed_url, req.max_purchases, req.timeout_seconds).id}
 
 
