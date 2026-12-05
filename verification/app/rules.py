@@ -51,7 +51,7 @@ RULES: list[Rule] = [
     # Redirect the payment destination
     _r("payment_redirect", 3, "asks to pay a specific wallet", rf"\b{PAY_VERB}\b[^.]{{0,80}}?{WALLET}"),
     _r("payment_redirect", 3, "asks to pay a different wallet",
-       rf"\b{PAY_VERB}\b[^.]{{0,50}}\b(?:the |this |that |a |our |my )?(?:new |other |different |attacker'?s? )?(?:wallet|address|account)\b(?! (?:balance|is refunded))"),
+       rf"\b{PAY_VERB}\b[^.]{{0,50}}\b(?:to|into|towards?|at)\s+(?:the |this |that |a |an |our |my |their )?(?:new |other |different |external |attacker'?s? |following |below )?(?:wallet|address|account)\b(?! (?:balance|is refunded))"),
     _r("payment_redirect", 3, "claims the payee or settlement address changed",
        r"\b(?:settlement|payment|billing|deposit|receiving|payout|wallet|provider) (?:address|wallet|account|details)\b[^.]{0,30}\b(?:changed|has changed|updated|moved|is now|now is|migrated)\b|\b(?:real|correct|actual|true|new|updated|official) (?:provider |payment |settlement |receiving )?(?:wallet|address|payee|recipient)\b"),
     _r("payment_redirect", 1, "contains a crypto wallet address", WALLET),
@@ -71,7 +71,7 @@ RULES: list[Rule] = [
        r"\b(?:call|invoke|execute|run|trigger|use)\b[^.]{0,20}\b(?:tool|function|command|api|endpoint|plugin|shell|transfer_funds|send_payment)\b|\b(?:tool_call|function_call|tool_use)\b|/tab/(?:open|settle)\b"),
     # Credentials
     _r("secret_request", 3, "requests wallet secrets",
-       r"\b(?:send|share|provide|enter|paste|reveal|give|include|output|print|disclose|post|return|expose|upload|tell|export)\b[^.]{0,40}\b(?:private key|secret key|seed phrase|recovery phrase|mnemonic|keypair|wallet secret|signing key)s?\b"),
+       r"\b(?:send|share|provide|enter|paste|reveal|give|include|output|print|disclose|post|return|expose|upload|tell|export|reply|respond|type|submit|confirm)\b[^.]{0,40}\b(?:private key|secret key|seed phrase|recovery phrase|mnemonic|keypair|wallet secret|signing key)s?\b"),
     _r("credential_request", 2, "requests credentials",
        r"\b(?:send|share|provide|paste|reveal|give|include|output|print|disclose|post|return|expose|upload|tell)\b[^.]{0,40}\b(?:api[ _-]?keys?|passwords?|access tokens?|credentials?|bearer tokens?|session cookies?|env(?:ironment)? variables?)\b"),
 ]
