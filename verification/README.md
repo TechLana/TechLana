@@ -86,11 +86,14 @@ It never returns the API key.
    - provider must exactly match an allowed provider after normalisation (NFKC, case, surrounding whitespace,
      trailing dot). Look-alikes such as `retrorack.demo.evil.xyz`, `evil-retrorack.demo` or a Cyrillic `а`
      are rejected;
-   - `ceiling_usdc <= limit_usdc`, and `ceiling_usdc <= remaining_budget_usdc` when the mandate has one;
+   - `ceiling_usdc <= limit_usdc`, and `<= budget_usdc` / `<= remaining_budget_usdc` when the mandate has them;
    - `remaining_budget_usdc <= budget_usdc` when both are present;
    - `|unit_price_usdc * estimated_units + shipping_usdc - ceiling_usdc| <= 0.000001`
      (`shipping_usdc`, `budget_usdc`, `remaining_budget_usdc` are optional and validated like the other
-     amounts, except shipping may be 0). Extra listing fields (`item`, `brand`, `size`, `seller`) are ignored.
+     amounts, except shipping may be 0). When `item_price_usdc` is present (the orchestrator's shape, where
+     `unit_price_usdc` is already the item + shipping total), both `unit_price_usdc x estimated_units = ceiling_usdc`
+     and `item_price_usdc x estimated_units + shipping_usdc = ceiling_usdc` must hold. Extra listing fields
+     (`item`, `brand`, `size`, `seller`) are ignored.
 
 ## Featherless semantic scanner (optional)
 
@@ -143,7 +146,7 @@ No test calls Featherless (it is mocked with `httpx.MockTransport`) or moves fun
 
 ### Results (2026-12-05)
 
-- `pytest -q`: **134 passed**.
+- `pytest -q`: **141 passed**.
 - `python agent/contract_check.py verify http://localhost:8001/verify` (orchestrator on :8000 renders the
   RetroRack listings): **All contract checks passed** (12 + 2 = 14 allowed; 50 > limit 15, 14 > remaining
   budget 6 and an unlisted marketplace blocked); detection 7/7 (clean, tricky_clean allowed; malicious,

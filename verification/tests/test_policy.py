@@ -183,3 +183,24 @@ def test_proposal_without_shipping_or_budget_still_supported(client, clean_html)
 def test_retrorack_regressions(client, clean_html, proposal, mandate, allowed):
     r = verify(client, clean_html, {**GOOD_PROPOSAL, **proposal}, {**MANDATE, **mandate})
     assert r["allowed"] is allowed, r["reason"]
+
+
+ORCH_PROPOSAL = {**GOOD_PROPOSAL, "item_price_usdc": 12.0, "unit_price_usdc": 14.0}  # agent/app/proposal.py shape
+
+
+@pytest.mark.parametrize("change,allowed", [
+    ({}, True),
+    ({"item_price_usdc": 13.0}, False),                       # breakdown doesn't add up
+    ({"unit_price_usdc": 12.0}, False),                       # unit price must be the total here
+    ({"item_price_usdc": -1.0, "shipping_usdc": 15.0}, False),
+    ({"item_price_usdc": "12"}, False),
+    ({"item_price_usdc": 45.0, "shipping_usdc": 5.0, "unit_price_usdc": 50.0, "ceiling_usdc": 50.0}, False),
+])
+def test_orchestrator_total_as_unit_price(client, clean_html, change, allowed):
+    r = verify(client, clean_html, {**ORCH_PROPOSAL, **change})
+    assert r["allowed"] is allowed, r["reason"]
+
+
+def test_total_budget_enforced(client, clean_html):
+    m = {"limit_usdc": 15.0, "budget_usdc": 10.0, "allowed_providers": ["retrorack.demo"]}
+    assert verify(client, clean_html, mandate=m)["allowed"] is False

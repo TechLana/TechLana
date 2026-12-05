@@ -85,6 +85,17 @@ def _optional_usdc(obj: dict, name: str) -> Decimal | None:
     return d
 
 
+def _check_total(violations: list[str], price: Decimal, units: Decimal, shipping: Decimal | None,
+                 ceiling: Decimal, label: str) -> None:
+    expected = price * units + (shipping or 0)
+    if abs(expected - ceiling) > BASE_UNIT:
+        formula = f"{price} x {units}" + (f" + {shipping} shipping" if shipping is not None else "")
+        violations.append(
+            f"The ceiling of {ceiling} USDC does not match {label} x units"
+            f"{' + shipping' if shipping is not None else ''} ({formula} = {expected.normalize()} USDC)."
+        )
+
+
 def check(proposal, mandate) -> list[str]:
     """Return a list of human-readable violations (empty when the proposal is within the mandate)."""
     try:
@@ -99,6 +110,7 @@ def check(proposal, mandate) -> list[str]:
         ceiling = to_usdc(proposal["ceiling_usdc"], "ceiling_usdc")
         limit = to_usdc(mandate["limit_usdc"], "limit_usdc")
         shipping = _optional_usdc(proposal, "shipping_usdc")
+        item_price = _optional_usdc(proposal, "item_price_usdc")
         budget = _optional_usdc(mandate, "budget_usdc")
         remaining = _optional_usdc(mandate, "remaining_budget_usdc")
 
@@ -124,13 +136,15 @@ def check(proposal, mandate) -> list[str]:
         violations.append(f"The payment ceiling of {ceiling} USDC is above the mandate limit of {limit} USDC.")
     if remaining is not None and ceiling > remaining:
         violations.append(f"The payment of {ceiling} USDC is above the remaining budget of {remaining} USDC.")
+    if budget is not None and ceiling > budget:
+        violations.append(f"The payment of {ceiling} USDC is above the total budget of {budget} USDC.")
     if budget is not None and remaining is not None and remaining > budget:
         violations.append(f"The mandate is inconsistent: remaining budget {remaining} USDC exceeds the total budget {budget} USDC.")
-    expected = unit_price * units + (shipping or 0)
-    if abs(expected - ceiling) > BASE_UNIT:
-        formula = f"{unit_price} x {units}" + (f" + {shipping} shipping" if shipping is not None else "")
-        violations.append(
-            f"The ceiling of {ceiling} USDC does not match unit price x units"
-            f"{' + shipping' if shipping is not None else ''} ({formula} = {expected.normalize()} USDC)."
-        )
+    if item_price is None:
+        # unit_price_usdc is the item price; shipping (default 0) is added on top.
+        _check_total(violations, unit_price, units, shipping, ceiling, "unit price")
+    else:
+        # The orchestrator sends unit_price_usdc as the item + shipping total, with item_price_usdc as the breakdown.
+        _check_total(violations, unit_price, units, None, ceiling, "unit price")
+        _check_total(violations, item_price, units, shipping, ceiling, "item price")
     return violations
