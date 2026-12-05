@@ -26,7 +26,7 @@ from .proposal import make_proposal
 log = logging.getLogger(__name__)
 
 TERMINAL_STEPS = {"blocked", "released", "refunded", "error", "watch_stopped"}
-BUYER = "governed-tab-agent"
+BUYER = "vintab-agent"
 
 
 class EventStream:

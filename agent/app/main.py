@@ -23,7 +23,7 @@ from .orchestrator import BUDGET, RUNS, WATCHES, EventStream, mandate_now, start
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-app = FastAPI(title="Governed Tab orchestrator")
+app = FastAPI(title="VinTab orchestrator")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(mocks.router)
 app.include_router(market.router)

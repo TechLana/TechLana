@@ -1,4 +1,4 @@
-# Demo script: Governed Tab for vintage shopping
+# Demo script: VinTab
 
 **Length:** about 2½ minutes. **On screen:** the dashboard on one side and the RetroRack feed (`localhost:8000/market/`) on the other. One teammate "drops" listings from a terminal or a hidden button while the presenter talks.
 
@@ -34,7 +34,7 @@ drop no_ship       # scene 5 (optional; start a second watcher or use POST /run)
 
 **Screen:** the dashboard: wants, mandate, budget.
 
-> Governed Tab is a trust layer between the agent and the wallet. My agent is hunting for Levi's 501s, Carhartt and Barbour in my sizes, never more than 15 USDC an item, 20 in total. Every listing is checked before the agent reads it, every purchase is checked against these rules, and the money sits in escrow until the item actually arrives.
+> VinTab is a trust layer between the agent and the wallet. My agent is hunting for Levi's 501s, Carhartt and Barbour in my sizes, never more than 15 USDC an item, 20 in total. Every listing is checked before the agent reads it, every purchase is checked against these rules, and the money sits in escrow until the item actually arrives.
 
 ### 3. Scam listing, blocked (0:40–1:10)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the whole Governed Tab stack on this machine.
+# Start the whole VinTab stack on this machine.
 #
 #   ./run_demo.sh
 #
