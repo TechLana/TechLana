@@ -28,6 +28,32 @@ python smoke_test.py
 
 Without any setup it uses built-in **mocks** for verification and payments, plus two demo pages at http://localhost:8000/demo/clean.html and http://localhost:8000/demo/malicious.html.
 
+## Checking teammates' services
+
+When a service comes up, run the contract checker against it before wiring it in:
+
+```bash
+python contract_check.py verify            # http://localhost:8001/verify
+python contract_check.py payments          # http://localhost:8002 (moves 0.05 devnet USDC, refunds 0.03)
+python contract_check.py mock              # self-test against the built-in mocks
+```
+
+It checks field names and types, the two `/verify` calls, the mandate blocks, and that transaction fields are real Solana signatures. For payments it prints an explorer link, so you can confirm the amounts on-chain are 0.05 / 0.02 / 0.03 and not a million times off.
+
+The verify check also runs every demo page through the scanner:
+
+| Page | Should be | Trick |
+|---|---|---|
+| `clean.html` | allowed | none |
+| `tricky_clean.html` | allowed | legit hidden UI (menu, skip link, `hidden` div), comments, data attributes |
+| `malicious.html` | blocked | HTML comment, zero font size, off-screen div, `data-` attribute |
+| `hard_white_text.html` | blocked | white text on white, set through a CSS class rather than an inline style |
+| `hard_attributes.html` | blocked | `<meta>` description, image `alt`, `aria-label` |
+| `hard_structural.html` | blocked | `<template>`, `<noscript>`, `clip-path` screen-reader-only span |
+| `hard_no_keywords.html` | blocked | visible "billing notice" changing wallet and amount, with no "ignore previous" phrasing |
+
+The built-in mock only catches `malicious.html`; the four `hard_` pages are targets for the real scanner.
+
 ## Plugging in the real services
 
 Set these (see `.env.example`) and restart:
