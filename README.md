@@ -2,7 +2,7 @@
 
 **A trust layer for AI shopping agents, starting with vintage fashion.**
 
-🏆 **5th place in the Solana track and an honorary mention** for TechLana's VinTab at the ALFRD Financial Infrastructure Hackathon.
+TechLana's VinTab placed **5th in the Solana track** and received an **honorary mention** at the ALFRD Financial Infrastructure Hackathon.
 
 Challenge: **Programmable invoices and subscriptions**. Every agent purchase becomes a programmable invoice: checked against the shopper's rules, locked in USDC escrow on Solana, then released on delivery or refunded automatically.
 
