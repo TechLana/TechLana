@@ -67,6 +67,36 @@ The payer's keypair file is shared privately, never through the repo or chat.
 3. Live meter.
 4. Everything else.
 
+## Running the demo
+
+One command starts everything on one machine:
+
+```bash
+./run_demo.sh
+```
+
+It looks for these folders and starts each one that exists. Anything missing is replaced by the orchestrator's built-in mocks, so the demo always runs.
+
+| Folder | Port | Owner |
+|---|---|---|
+| `verification/` | 8001 | verification |
+| `payments/` | 8002 | payments |
+| `dashboard/` | 3000 | frontend |
+| `agent/` | 8000 | orchestrator (always started) |
+
+**To plug your service in**, add an executable `start.sh` to your folder that starts your service on the port in `$PORT`, in the foreground. Examples:
+
+```bash
+#!/usr/bin/env bash
+exec uvicorn main:app --host 0.0.0.0 --port "$PORT"      # Python
+```
+```bash
+#!/usr/bin/env bash
+npm install --silent && exec npm run dev -- --port "$PORT"  # Node / Vite / Next
+```
+
+Then `chmod +x start.sh` and push. Logs go to `logs/<folder>.log`. At startup the launcher prints which services are real and which are mocked.
+
 ## Getting started
 
 ```bash

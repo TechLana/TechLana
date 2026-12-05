@@ -36,3 +36,6 @@ venv/
 id.json
 *keypair*.json
 *-wallet.json
+
+# Launcher logs
+logs/
