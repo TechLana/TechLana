@@ -12,10 +12,9 @@ must fit in the remaining budget). Other extra fields are ignored.
 
 from __future__ import annotations
 
-import math
 import re
 import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 USDC_DECIMALS = 6
 BASE_UNIT = Decimal(1).scaleb(-USDC_DECIMALS)  # 0.000001
@@ -34,17 +33,12 @@ class PolicyError(ValueError):
 
 
 def to_decimal(value, name: str) -> Decimal:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise PolicyError(f"{name} must be a number (got {type(value).__name__}).")
-    if isinstance(value, float) and not math.isfinite(value):
-        raise PolicyError(f"{name} must be a finite number.")
-    try:
-        d = Decimal(str(value))
-    except InvalidOperation as exc:  # pragma: no cover - str(float) is always valid
-        raise PolicyError(f"{name} is not a valid number.") from exc
+    d = value if isinstance(value, Decimal) else Decimal(str(value))
     if not d.is_finite():
         raise PolicyError(f"{name} must be a finite number.")
-    if abs(d) > MAX_USDC:
+    if d.copy_abs() > MAX_USDC:
         raise PolicyError(f"{name} is unrealistically large.")
     return d
 
@@ -52,7 +46,7 @@ def to_decimal(value, name: str) -> Decimal:
 def to_usdc(value, name: str) -> Decimal:
     d = to_decimal(value, name)
     if d.as_tuple().exponent < -USDC_DECIMALS and d != d.quantize(BASE_UNIT):
-        raise PolicyError(f"{name} ({value}) has more than {USDC_DECIMALS} decimal places, which USDC cannot represent.")
+        raise PolicyError(f"{name} has more than {USDC_DECIMALS} decimal places, which USDC cannot represent.")
     return d
 
 

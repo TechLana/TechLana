@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import math
+from decimal import Decimal, InvalidOperation
 
 from . import config, policy, semantic
 from .models import Snippet, VerifyResponse
@@ -67,10 +67,10 @@ def validate_request(body) -> tuple[str | None, str | None, dict | None, dict | 
     if len(html.encode("utf-8", "ignore")) > config.MAX_HTML_BYTES:
         return f"The page is larger than {config.MAX_HTML_BYTES} bytes, too large to verify safely.", None, None, None
     proposal, mandate = body.get("proposal"), body.get("mandate")
-    if (proposal is None) != (mandate is None):
-        missing = "mandate" if mandate is None else "payment proposal"
-        return f"The request has a {'payment proposal' if proposal is not None else 'mandate'} but no {missing}; both are required to check a payment.", None, None, None
-    if "proposal" in body and "mandate" in body and (proposal is None or mandate is None):
+    if ("proposal" in body) != ("mandate" in body):
+        missing = "mandate" if "proposal" in body else "payment proposal"
+        return f"The request is missing {missing}; both proposal and mandate are required to check a payment.", None, None, None
+    if "proposal" in body and (proposal is None or mandate is None):
         return "proposal and mandate must not be null.", None, None, None
     return None, html, proposal, mandate
 
@@ -128,10 +128,16 @@ async def decide(body) -> VerifyResponse:
     )
 
 
-def parse_json(raw: bytes):
+def parse_json(raw: bytes | bytearray):
     """Strict JSON parse: rejects NaN/Infinity literals and duplicate keys."""
     def no_constants(name):
         raise ValueError(f"invalid number {name}")
+
+    def exact_decimal(token):
+        try:
+            return Decimal(token)
+        except InvalidOperation as exc:
+            raise ValueError("invalid decimal number") from exc
 
     def no_dupes(pairs):
         d = {}
@@ -141,5 +147,4 @@ def parse_json(raw: bytes):
             d[k] = v
         return d
 
-    value = json.loads(raw, parse_constant=no_constants, object_pairs_hook=no_dupes)
-    return value
+    return json.loads(raw, parse_float=exact_decimal, parse_constant=no_constants, object_pairs_hook=no_dupes)

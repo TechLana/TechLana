@@ -40,13 +40,17 @@ def health():
 @app.post("/verify", response_model=VerifyResponse)
 async def verify(request: Request) -> VerifyResponse:
     t0 = time.perf_counter()
-    raw = await request.body()
-    if len(raw) > config.MAX_HTML_BYTES + 100_000:
-        result = VerifyResponse(allowed=False, reason="Blocked: the request is too large to verify safely.", hidden_snippets=[])
+    raw = bytearray()
+    limit = config.MAX_HTML_BYTES + 100_000
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > limit:
+            result = VerifyResponse(allowed=False, reason="Blocked: the request is too large to verify safely.", hidden_snippets=[])
+            break
+        raw.extend(chunk)
     else:
         try:
             body = parse_json(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             result = VerifyResponse(allowed=False, reason="Blocked: the request is not valid JSON.", hidden_snippets=[])
         else:
             result = await decide(body)

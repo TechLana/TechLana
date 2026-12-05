@@ -64,6 +64,11 @@ def test_null_mandate_is_not_a_first_stage_scan(client, clean_html):
     assert verify(client, clean_html, proposal=None)["allowed"] is False
 
 
+def test_single_null_field_is_not_a_first_stage_scan(client, clean_html):
+    assert verify(client, clean_html, proposal=None, mandate=...)["allowed"] is False
+    assert verify(client, clean_html, proposal=..., mandate=None)["allowed"] is False
+
+
 def test_empty_proposal_is_not_a_first_stage_scan(client, clean_html):
     assert verify(client, clean_html, proposal={})["allowed"] is False
     assert verify(client, clean_html, mandate={})["allowed"] is False
@@ -121,6 +126,14 @@ def test_one_base_unit_rounding_tolerance(client, clean_html):
 def test_more_than_six_decimals_rejected(client, clean_html):
     p = {**GOOD_PROPOSAL, "unit_price_usdc": 12.0000001, "ceiling_usdc": 14.0000001}
     r = verify(client, clean_html, p)
+    assert r["allowed"] is False and "decimal places" in r["reason"]
+
+
+def test_precision_checked_before_float_rounding(client, clean_html):
+    body = json.dumps({"html": clean_html, "proposal": GOOD_PROPOSAL, "mandate": MANDATE})
+    body = body.replace('"ceiling_usdc": 14.0', '"ceiling_usdc": 14.0000000000000001')
+    r = client.post("/verify", content=body).json()
+    assert_shape(r)
     assert r["allowed"] is False and "decimal places" in r["reason"]
 
 
