@@ -59,6 +59,8 @@ Agreed by the team. Details and event formats are in [agent/README.md](agent/REA
 | Network | Solana devnet (`https://api.devnet.solana.com`) |
 | USDC mint | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` (Circle devnet USDC, 6 decimals) |
 | Payer wallet | `68pzub9tXVLgX8faLQTh6JGWx7q2yhoC26MFaTU9vhFL` (funded with SOL + USDC) |
+| Escrow wallet | `GcJtB8AEfnuQM5r69Z9MwBcxHJ8Gyr2bQrPAURVcSwCF` (used by `payments_backup/`) |
+| Demo seller | `BjoyskCZZL99fMcV9di9fhc8imDUH35shCVNRrhYBiZN` (used by `payments_backup/`) |
 
 The payer's keypair file is shared privately, never through the repo or chat.
 
@@ -86,7 +88,7 @@ It looks for these folders and starts each one that exists. Anything missing is 
 | Folder | Port | Owner |
 |---|---|---|
 | `verification/` | 8001 | verification |
-| `payments/` | 8002 | payments |
+| `payments/` | 8002 | payments; falls back to `payments_backup/` (custodial devnet escrow) if missing |
 | `dashboard/` | 3000 | frontend |
 | `agent/` | 8000 | orchestrator (always started) |
 

@@ -8,6 +8,7 @@
 - [ ] `python agent/contract_check.py verify` and `payments` both pass
 - [ ] Payer wallet has at least 15 USDC and 0.1 SOL on devnet
 - [ ] Server restarted just before recording (resets the budget to 20 USDC and the feed)
+- [ ] After rehearsals, `curl -X POST localhost:8002/recycle` to move the seller's USDC back to the payer
 - [ ] Dashboard shows wants (Levi's 501, Carhartt, Barbour · sizes M, W32), limit 15 USDC, budget 20 USDC
 - [ ] Watcher started (`POST /watch`) and showing "watching"
 - [ ] One full rehearsal of every drop in the last 10 minutes
@@ -81,5 +82,6 @@ drop no_ship       # scene 5 (optional; start a second watcher or use POST /run)
 
 - Don't claim the model itself can't be fooled. In testing, Claude ignored the injections on our `hard_` listings, but that's not a guarantee. The scanner, the mandate and escrow are what we can prove.
 - Don't call it "on-chain" if any service shows `(MOCK)` at startup.
+- If payments runs from `payments_backup/`, the escrow is a custodial escrow wallet, not a smart contract. Say "locked in an escrow wallet on Solana".
 - Don't name real marketplaces as partners or integrations. RetroRack is a demo marketplace we built.
 - Delivery tracking is simulated by RetroRack. Say "the seller ships", not "we integrated with carriers".

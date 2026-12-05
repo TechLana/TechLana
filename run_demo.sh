@@ -65,7 +65,12 @@ echo "Starting services:"
 start_service verification 8001
 [ "$STARTED" = 1 ] && export VERIFY_URL=http://localhost:8001/verify
 
-start_service payments 8002
+if [ -x "$ROOT/payments/start.sh" ]; then
+  start_service payments 8002
+else
+  echo "  payments: no payments/start.sh, using payments_backup/ (custodial devnet escrow)"
+  start_service payments_backup 8002
+fi
 [ "$STARTED" = 1 ] && export TAB_BASE_URL=http://localhost:8002
 
 start_service dashboard 3000
