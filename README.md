@@ -67,4 +67,4 @@ Setup and run instructions will be added once each component is in place.
 - [@Amogh-codes](https://github.com/Amogh-codes)
 - [@ABHINAVJAYARAJ](https://github.com/ABHINAVJAYARAJ)
 - [@gabriellelei-24](https://github.com/gabriellelei-24)
-- [@Shrinidhi13](https://github.com/Shrinidhi13)
+- [@shrinithi13](https://github.com/shrinithi13)
